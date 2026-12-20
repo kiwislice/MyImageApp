@@ -1,0 +1,898 @@
+package com.example.myimageapp.ui.screens
+
+import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.decode.BitmapFactoryDecoder
+import coil.request.ImageRequest
+import coil.size.Dimension
+import coil.size.Precision
+import coil.size.Size
+import com.example.myimageapp.data.FolderCoverCache
+import com.example.myimageapp.data.ImageAspectRatioCache
+import com.example.myimageapp.data.RenderedFolderCover
+import com.example.myimageapp.domain.BrowserItem
+import com.example.myimageapp.domain.DirectoryLayoutMode
+import com.example.myimageapp.domain.MediaEntryType
+import com.example.myimageapp.domain.StorageRoot
+import com.example.myimageapp.ui.DirectoryScrollPosition
+import com.example.myimageapp.ui.components.OverlayFastScroller
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** 尚無快取長寬比時的暫時預設比例，讀取檔頭後即刻切換為實際長寬比。 */
+private const val FALLBACK_IMAGE_ASPECT_RATIO = 4f / 3f
+
+/** 區隔列表靜態第一幀預覽與全螢幕動圖解碼的快取參數鍵值。 */
+private const val STATIC_FRAME_PARAM_KEY = "static_frame"
+
+/** 快速滑動防抖延遲：項目停留未滿 100ms 即滑出可視區時，自動取消磁碟掃描與縮圖合成。 */
+private const val SCROLL_DEBOUNCE_MS = 100L
+
+/**
+ * 核心資料夾與檔案瀏覽畫面，支援依目前目錄第一層是否含圖片動態切換版面，並記憶／還原各目錄捲動位置：
+ * - [DirectoryLayoutMode.GRID]：無圖片時採 3 欄格狀排版（橫向 5 欄），資料夾封面透過 [FolderCoverCache]
+ *   的三層快取合成為單張 `320x320` 縮圖後以單一 [AsyncImage] 呈現。
+ * - [DirectoryLayoutMode.SINGLE_COLUMN_STREAM]：含圖片時切換為單欄垂直瀏覽（LazyColumn），
+ *   資料夾與非圖片檔採精簡橫條，圖片採滿版寬度並維持原始長寬比、不顯示檔名。
+ * - 列表與格狀縮圖皆明確使用 [BitmapFactoryDecoder] 僅解碼靜態第一幀，避免多張動圖影響滑動效能。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DirectoryBrowserScreen(
+    activeRoot: StorageRoot,
+    currentPath: String,
+    layoutMode: DirectoryLayoutMode,
+    items: List<BrowserItem>,
+    initialScrollPosition: DirectoryScrollPosition,
+    isLoading: Boolean,
+    errorMessage: String?,
+    aspectRatioCache: ImageAspectRatioCache,
+    folderCoverCache: FolderCoverCache,
+    onSaveScrollPosition: (directoryPath: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
+    onNavigateUp: () -> Unit,
+    onRefresh: () -> Unit,
+    onFolderClick: (BrowserItem) -> Unit,
+    onImageClick: (BrowserItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val configuration = LocalConfiguration.current
+    val columnCount = if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 3
+    val screenWidthPx = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1)
+
+    val onOtherFileClick = remember(coroutineScope, snackbarHostState) {
+        { _: BrowserItem ->
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("此檔案非圖片格式，目前暫不支援開啟")
+            }
+            Unit
+        }
+    }
+
+    val isAtRoot = currentPath == activeRoot.path
+    val title = if (isAtRoot) activeRoot.name else File(currentPath).name.ifBlank { activeRoot.name }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateUp) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回上一層"
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onRefresh) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "重新整理資料夾"
+                        )
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            PathBanner(currentPath = currentPath)
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                when {
+                    isLoading -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "正在掃描資料夾…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    errorMessage != null -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(onClick = onRefresh) {
+                                Text(text = "重試")
+                            }
+                        }
+                    }
+
+                    items.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "此資料夾內沒有檔案",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    layoutMode == DirectoryLayoutMode.SINGLE_COLUMN_STREAM -> {
+                        // 僅在清單載入完成後，以 key(currentPath, layoutMode) 建置 LazyListState 並帶入保存的捲動位置
+                        key(currentPath, layoutMode) {
+                            SingleColumnStreamList(
+                                currentPath = currentPath,
+                                items = items,
+                                initialScrollPosition = initialScrollPosition,
+                                screenWidthPx = screenWidthPx,
+                                aspectRatioCache = aspectRatioCache,
+                                onSaveScrollPosition = onSaveScrollPosition,
+                                onFolderClick = onFolderClick,
+                                onImageClick = onImageClick
+                            )
+                        }
+                    }
+
+                    else -> {
+                        val thumbnailSizePx = (screenWidthPx / columnCount).coerceAtLeast(1)
+                        // 僅在清單載入完成後，以 key(currentPath, layoutMode) 建置 LazyGridState 並帶入保存的捲動位置
+                        key(currentPath, layoutMode) {
+                            GridDirectoryList(
+                                currentPath = currentPath,
+                                items = items,
+                                initialScrollPosition = initialScrollPosition,
+                                columnCount = columnCount,
+                                thumbnailSizePx = thumbnailSizePx,
+                                folderCoverCache = folderCoverCache,
+                                onSaveScrollPosition = onSaveScrollPosition,
+                                onFolderClick = onFolderClick,
+                                onImageClick = onImageClick,
+                                onOtherFileClick = onOtherFileClick
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 情況 A：資料夾第一層沒有圖片時的 3 欄格狀列表。
+ */
+@Composable
+private fun GridDirectoryList(
+    currentPath: String,
+    items: List<BrowserItem>,
+    initialScrollPosition: DirectoryScrollPosition,
+    columnCount: Int,
+    thumbnailSizePx: Int,
+    folderCoverCache: FolderCoverCache,
+    onSaveScrollPosition: (directoryPath: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
+    onFolderClick: (BrowserItem) -> Unit,
+    onImageClick: (BrowserItem) -> Unit,
+    onOtherFileClick: (BrowserItem) -> Unit
+) {
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = initialScrollPosition.firstVisibleItemIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollPosition.firstVisibleItemScrollOffset
+    )
+
+    // 穩定項目點擊回呼，避免大量資料夾快速捲動時重複建立閉包觸發重組
+    val handleItemClick = remember(
+        currentPath,
+        gridState,
+        onSaveScrollPosition,
+        onFolderClick,
+        onImageClick,
+        onOtherFileClick
+    ) {
+        { item: BrowserItem ->
+            when (item.type) {
+                MediaEntryType.FOLDER -> {
+                    onSaveScrollPosition(
+                        currentPath,
+                        gridState.firstVisibleItemIndex,
+                        gridState.firstVisibleItemScrollOffset
+                    )
+                    onFolderClick(item)
+                }
+
+                MediaEntryType.IMAGE -> onImageClick(item)
+                MediaEntryType.OTHER_FILE -> onOtherFileClick(item)
+            }
+        }
+    }
+
+    // 當目前目錄列表離開畫面（例如切換目錄或重新整理）時，自動保存當前捲動位置
+    DisposableEffect(currentPath) {
+        onDispose {
+            onSaveScrollPosition(
+                currentPath,
+                gridState.firstVisibleItemIndex,
+                gridState.firstVisibleItemScrollOffset
+            )
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columnCount),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(
+                items = items,
+                key = { it.path },
+                contentType = { it.type }
+            ) { item ->
+                BrowserGridItemCard(
+                    item = item,
+                    thumbnailSizePx = thumbnailSizePx,
+                    folderCoverCache = folderCoverCache,
+                    onItemClick = handleItemClick
+                )
+            }
+        }
+
+        // 懸浮快速捲軸疊加於列表上方，不壓縮格狀清單左右寬度
+        OverlayFastScroller(
+            gridState = gridState,
+            items = items,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+/**
+ * 情況 B：資料夾第一層含至少 1 張圖片時的單欄垂直瀏覽列表。
+ * 指定穩定 key 與 contentType 減少大量圖片捲動時的重複重組。
+ */
+@Composable
+private fun SingleColumnStreamList(
+    currentPath: String,
+    items: List<BrowserItem>,
+    initialScrollPosition: DirectoryScrollPosition,
+    screenWidthPx: Int,
+    aspectRatioCache: ImageAspectRatioCache,
+    onSaveScrollPosition: (directoryPath: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
+    onFolderClick: (BrowserItem) -> Unit,
+    onImageClick: (BrowserItem) -> Unit
+) {
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollPosition.firstVisibleItemIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollPosition.firstVisibleItemScrollOffset
+    )
+
+    // 當目前目錄列表離開畫面（例如進入子資料夾或重新整理）時，自動保存當前捲動位置
+    DisposableEffect(currentPath) {
+        onDispose {
+            onSaveScrollPosition(
+                currentPath,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset
+            )
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(
+                items = items,
+                key = { it.path },
+                contentType = { it.type }
+            ) { item ->
+                when (item.type) {
+                    MediaEntryType.FOLDER -> CompactFolderRow(
+                        item = item,
+                        onClick = {
+                            onSaveScrollPosition(
+                                currentPath,
+                                listState.firstVisibleItemIndex,
+                                listState.firstVisibleItemScrollOffset
+                            )
+                            onFolderClick(item)
+                        }
+                    )
+
+                    MediaEntryType.OTHER_FILE -> CompactOtherFileRow(item = item)
+
+                    MediaEntryType.IMAGE -> StreamImageItem(
+                        item = item,
+                        screenWidthPx = screenWidthPx,
+                        aspectRatioCache = aspectRatioCache,
+                        onClick = { onImageClick(item) }
+                    )
+                }
+            }
+        }
+
+        // 懸浮快速捲軸疊加於單欄列表上方，維持圖片滿版寬度 0dp 邊距
+        OverlayFastScroller(
+            listState = listState,
+            items = items,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+/**
+ * 單欄模式中的資料夾精簡橫條（高度 46.dp，可點擊進入）。
+ */
+@Composable
+private fun CompactFolderRow(
+    item: BrowserItem,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .height(46.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = "資料夾",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 單欄模式中的非圖片檔案精簡橫條（高度 46.dp，不綁定點擊事件亦無水波紋回饋）。
+ */
+@Composable
+private fun CompactOtherFileRow(item: BrowserItem) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .height(46.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = item.displayExtension,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 單欄模式中的滿版寬度圖片項目：
+ * - 不顯示檔名，維持原始長寬比並依螢幕寬度像素降採樣（高度為 Dimension.Undefined）。
+ * - 指定 [BitmapFactoryDecoder] 僅解碼靜態第一幀，避免大量動圖拖慢捲動或耗盡記憶體。
+ * - 透過 [ImageAspectRatioCache] 預先鎖定長寬比高度，大幅降低快速捲動時的版面跳動。
+ * - 點擊後開啟全螢幕檢視（全螢幕模式下才會自動播放動圖）。
+ */
+@Composable
+private fun StreamImageItem(
+    item: BrowserItem,
+    screenWidthPx: Int,
+    aspectRatioCache: ImageAspectRatioCache,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    var loadFailed by remember(item.path) { mutableStateOf(false) }
+
+    val cachedOrLoadedRatio by produceState(
+        initialValue = aspectRatioCache.getCachedAspectRatio(item.path),
+        key1 = item.path
+    ) {
+        if (value == null) {
+            value = aspectRatioCache.getOrLoadAspectRatio(item.path)
+        }
+    }
+
+    val effectiveRatio = cachedOrLoadedRatio ?: FALLBACK_IMAGE_ASPECT_RATIO
+
+    val request = remember(item.path, screenWidthPx) {
+        ImageRequest.Builder(context)
+            .data(File(item.path))
+            .decoderFactory(BitmapFactoryDecoder.Factory())
+            .setParameter(STATIC_FRAME_PARAM_KEY, true, memoryCacheKey = STATIC_FRAME_PARAM_KEY)
+            .size(Size(Dimension.Pixels(screenWidthPx), Dimension.Undefined))
+            .precision(Precision.INEXACT)
+            .crossfade(true)
+            .build()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(effectiveRatio)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (loadFailed) {
+            Icon(
+                imageVector = Icons.Rounded.BrokenImage,
+                contentDescription = "無法載入圖片",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(40.dp)
+            )
+        } else {
+            AsyncImage(
+                model = request,
+                contentDescription = item.name,
+                contentScale = ContentScale.FillWidth,
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun PathBanner(currentPath: String) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(currentPath) {
+        scrollState.scrollTo(scrollState.maxValue)
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = currentPath,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserGridItemCard(
+    item: BrowserItem,
+    thumbnailSizePx: Int,
+    folderCoverCache: FolderCoverCache,
+    onItemClick: (BrowserItem) -> Unit
+) {
+    val onClick = remember(item, onItemClick) {
+        { onItemClick(item) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        when (item.type) {
+            MediaEntryType.FOLDER -> FolderThumbnail(
+                folderPath = item.path,
+                folderCoverCache = folderCoverCache
+            )
+
+            MediaEntryType.IMAGE -> ImageThumbnail(
+                imagePath = item.path,
+                fileName = item.name,
+                thumbnailSizePx = thumbnailSizePx
+            )
+
+            MediaEntryType.OTHER_FILE -> OtherFilePlaceholder(extension = item.displayExtension)
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = item.name,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp)
+        )
+    }
+}
+
+/**
+ * 格狀模式資料夾縮圖（單一固定扁平 `Box` + 最多 1 個 `AsyncImage`）：
+ * - 記憶體快取命中時立即呈現，零延遲且不觸發協程延遲。
+ * - 記憶體未命中時先 `delay(100L)` 防抖，滑過停留不足 100ms 的項目由 Compose 自動取消，不觸發磁碟掃描與縮圖合成。
+ * - 讀取內部 `cacheDir` 已合成好的 `320x320` 縮圖時使用 [Size.ORIGINAL] 與 `crossfade(false)`，避免二次縮放與重繪動畫開銷。
+ */
+@Composable
+private fun FolderThumbnail(
+    folderPath: String,
+    folderCoverCache: FolderCoverCache
+) {
+    val context = LocalContext.current
+    val initialCover = remember(folderPath, folderCoverCache) {
+        folderCoverCache.getCachedCover(folderPath)
+    }
+
+    val cover by produceState(
+        initialValue = initialCover,
+        key1 = folderPath,
+        key2 = folderCoverCache
+    ) {
+        if (value == null) {
+            delay(SCROLL_DEBOUNCE_MS)
+            value = folderCoverCache.getOrLoadCover(folderPath)
+        }
+    }
+
+    val readyCover = cover as? RenderedFolderCover.Ready
+    var loadFailed by remember(
+        readyCover?.thumbnailFile?.absolutePath,
+        readyCover?.lastModifiedMillis
+    ) {
+        mutableStateOf(false)
+    }
+
+    val accessibilityLabel = when {
+        readyCover != null && !loadFailed && readyCover.isQuadGrid -> "四宮格資料夾封面"
+        readyCover != null && !loadFailed -> "資料夾封面"
+        else -> "資料夾"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .semantics { contentDescription = accessibilityLabel },
+        contentAlignment = Alignment.Center
+    ) {
+        if (readyCover != null && !loadFailed) {
+            val request = remember(
+                readyCover.thumbnailFile.absolutePath,
+                readyCover.lastModifiedMillis
+            ) {
+                ImageRequest.Builder(context)
+                    .data(readyCover.thumbnailFile)
+                    .decoderFactory(BitmapFactoryDecoder.Factory())
+                    .memoryCacheKey(
+                        "${readyCover.thumbnailFile.absolutePath}:${readyCover.lastModifiedMillis}"
+                    )
+                    // 內部縮圖已預合成為 320x320，直接以 ORIGINAL 載入避免二次縮放重算
+                    .size(Size.ORIGINAL)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = accessibilityLabel,
+                contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize()
+            )
+            // 僅單張滿版封面疊加右下角小型資料夾角標；四宮格已具明確辨識度故不加角標
+            if (!readyCover.isQuadGrid) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = "資料夾",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(48.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageThumbnail(
+    imagePath: String,
+    fileName: String,
+    thumbnailSizePx: Int
+) {
+    val context = LocalContext.current
+    var loadFailed by remember(imagePath) { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        if (loadFailed) {
+            Icon(
+                imageVector = Icons.Rounded.BrokenImage,
+                contentDescription = "無法載入圖片",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(36.dp)
+            )
+        } else {
+            val request = remember(imagePath, thumbnailSizePx) {
+                ImageRequest.Builder(context)
+                    .data(File(imagePath))
+                    // 格狀縮圖預覽僅解碼靜態第一幀且關閉淡入動畫，提升快速捲動流暢度
+                    .decoderFactory(BitmapFactoryDecoder.Factory())
+                    .setParameter(STATIC_FRAME_PARAM_KEY, true, memoryCacheKey = STATIC_FRAME_PARAM_KEY)
+                    .size(Size(Dimension.Pixels(thumbnailSizePx), Dimension.Pixels(thumbnailSizePx)))
+                    .precision(Precision.INEXACT)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = fileName,
+                contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun OtherFilePlaceholder(extension: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(36.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = extension,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
