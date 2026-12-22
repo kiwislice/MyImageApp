@@ -1,6 +1,12 @@
 package com.example.myimageapp.ui.screens
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -10,12 +16,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -32,40 +43,55 @@ import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,13 +108,20 @@ import com.example.myimageapp.data.ImageAspectRatioCache
 import com.example.myimageapp.data.RenderedFolderCover
 import com.example.myimageapp.domain.BrowserItem
 import com.example.myimageapp.domain.DirectoryLayoutMode
+import com.example.myimageapp.domain.FastScrollCalculator
 import com.example.myimageapp.domain.MediaEntryType
-import com.example.myimageapp.domain.StorageRoot
 import com.example.myimageapp.ui.DirectoryScrollPosition
+import com.example.myimageapp.ui.ImageSortMode
 import com.example.myimageapp.ui.components.OverlayFastScroller
+import com.example.myimageapp.ui.components.rememberFastScrollNestedScrollConnection
+import com.example.myimageapp.ui.components.rememberOverlayFastScrollerController
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** 尚無快取長寬比時的暫時預設比例，讀取檔頭後即刻切換為實際長寬比。 */
 private const val FALLBACK_IMAGE_ASPECT_RATIO = 4f / 3f
@@ -101,20 +134,23 @@ private const val SCROLL_DEBOUNCE_MS = 100L
 
 /**
  * 核心資料夾與檔案瀏覽畫面，支援依目前目錄第一層是否含圖片動態切換版面，並記憶／還原各目錄捲動位置：
+ * - 移除頂部 TopAppBar，改由緊貼狀態列下方的 [PathBanner] 點擊展開精簡功能列，最大化看圖空間。
  * - [DirectoryLayoutMode.GRID]：無圖片時採 3 欄格狀排版（橫向 5 欄），資料夾封面透過 [FolderCoverCache]
  *   的三層快取合成為單張 `320x320` 縮圖後以單一 [AsyncImage] 呈現。
  * - [DirectoryLayoutMode.SINGLE_COLUMN_STREAM]：含圖片時切換為單欄垂直瀏覽（LazyColumn），
- *   資料夾與非圖片檔採精簡橫條，圖片採滿版寬度並維持原始長寬比、不顯示檔名。
+ *   資料夾與非圖片檔採精簡橫條，圖片採滿版寬度並維持原始長寬比、不顯示檔名，並提供隨機洗牌／名稱排序雙按鈕。
  * - 列表與格狀縮圖皆明確使用 [BitmapFactoryDecoder] 僅解碼靜態第一幀，避免多張動圖影響滑動效能。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DirectoryBrowserScreen(
-    activeRoot: StorageRoot,
     currentPath: String,
     layoutMode: DirectoryLayoutMode,
     items: List<BrowserItem>,
+    imageSortMode: ImageSortMode,
+    sortTriggerId: Int,
     initialScrollPosition: DirectoryScrollPosition,
+    fastScrollFlingThresholdDpPerSec: Float,
+    lastScrollVelocityDpPerSec: Int?,
     isLoading: Boolean,
     errorMessage: String?,
     aspectRatioCache: ImageAspectRatioCache,
@@ -124,6 +160,11 @@ fun DirectoryBrowserScreen(
     onRefresh: () -> Unit,
     onFolderClick: (BrowserItem) -> Unit,
     onImageClick: (BrowserItem) -> Unit,
+    onShuffleImages: () -> Unit,
+    onRestoreNameSort: () -> Unit,
+    onUpdateFastScrollThreshold: (Float) -> Unit,
+    onResetFastScrollThreshold: () -> Unit,
+    onRecordScrollPeakVelocity: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -131,6 +172,14 @@ fun DirectoryBrowserScreen(
     val configuration = LocalConfiguration.current
     val columnCount = if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 3
     val screenWidthPx = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1)
+
+    var isActionBarExpanded by remember { mutableStateOf(false) }
+    var showSensitivityDialog by remember { mutableStateOf(false) }
+
+    // 切換目錄時自動收合功能列
+    LaunchedEffect(currentPath) {
+        isActionBarExpanded = false
+    }
 
     val onOtherFileClick = remember(coroutineScope, snackbarHostState) {
         { _: BrowserItem ->
@@ -141,46 +190,51 @@ fun DirectoryBrowserScreen(
         }
     }
 
-    val isAtRoot = currentPath == activeRoot.path
-    val title = if (isAtRoot) activeRoot.name else File(currentPath).name.ifBlank { activeRoot.name }
+    val onScrollStarted = remember {
+        { isActionBarExpanded = false }
+    }
 
+    // 排除頂部系統列 inset，交由 PathBanner 自行加上 statusBarsPadding()，讓底色無縫延伸至狀態列後方
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateUp) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回上一層"
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "重新整理資料夾"
-                        )
-                    }
-                }
-            )
-        }
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+        )
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            PathBanner(currentPath = currentPath)
+            PathBanner(
+                currentPath = currentPath,
+                isActionBarExpanded = isActionBarExpanded,
+                onToggleActionBar = { isActionBarExpanded = !isActionBarExpanded }
+            )
+
+            DirectoryActionBar(
+                visible = isActionBarExpanded,
+                layoutMode = layoutMode,
+                imageSortMode = imageSortMode,
+                onNavigateUp = onNavigateUp,
+                onRefresh = {
+                    isActionBarExpanded = false
+                    onRefresh()
+                },
+                onShuffleImages = {
+                    isActionBarExpanded = false
+                    onShuffleImages()
+                },
+                onRestoreNameSort = {
+                    isActionBarExpanded = false
+                    onRestoreNameSort()
+                },
+                onOpenSensitivitySettings = {
+                    isActionBarExpanded = false
+                    showSensitivityDialog = true
+                }
+            )
 
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
@@ -253,10 +307,14 @@ fun DirectoryBrowserScreen(
                             SingleColumnStreamList(
                                 currentPath = currentPath,
                                 items = items,
+                                sortTriggerId = sortTriggerId,
                                 initialScrollPosition = initialScrollPosition,
                                 screenWidthPx = screenWidthPx,
                                 aspectRatioCache = aspectRatioCache,
+                                fastScrollFlingThresholdDpPerSec = fastScrollFlingThresholdDpPerSec,
                                 onSaveScrollPosition = onSaveScrollPosition,
+                                onScrollStarted = onScrollStarted,
+                                onRecordScrollPeakVelocity = onRecordScrollPeakVelocity,
                                 onFolderClick = onFolderClick,
                                 onImageClick = onImageClick
                             )
@@ -274,7 +332,10 @@ fun DirectoryBrowserScreen(
                                 columnCount = columnCount,
                                 thumbnailSizePx = thumbnailSizePx,
                                 folderCoverCache = folderCoverCache,
+                                fastScrollFlingThresholdDpPerSec = fastScrollFlingThresholdDpPerSec,
                                 onSaveScrollPosition = onSaveScrollPosition,
+                                onScrollStarted = onScrollStarted,
+                                onRecordScrollPeakVelocity = onRecordScrollPeakVelocity,
                                 onFolderClick = onFolderClick,
                                 onImageClick = onImageClick,
                                 onOtherFileClick = onOtherFileClick
@@ -284,6 +345,16 @@ fun DirectoryBrowserScreen(
                 }
             }
         }
+    }
+
+    if (showSensitivityDialog) {
+        FastScrollSensitivityDialog(
+            flingThresholdDpPerSec = fastScrollFlingThresholdDpPerSec,
+            lastScrollVelocityDpPerSec = lastScrollVelocityDpPerSec,
+            onThresholdChange = onUpdateFastScrollThreshold,
+            onResetDefault = onResetFastScrollThreshold,
+            onDismiss = { showSensitivityDialog = false }
+        )
     }
 }
 
@@ -298,7 +369,10 @@ private fun GridDirectoryList(
     columnCount: Int,
     thumbnailSizePx: Int,
     folderCoverCache: FolderCoverCache,
+    fastScrollFlingThresholdDpPerSec: Float,
     onSaveScrollPosition: (directoryPath: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
+    onScrollStarted: () -> Unit,
+    onRecordScrollPeakVelocity: (Int) -> Unit,
     onFolderClick: (BrowserItem) -> Unit,
     onImageClick: (BrowserItem) -> Unit,
     onOtherFileClick: (BrowserItem) -> Unit
@@ -307,6 +381,24 @@ private fun GridDirectoryList(
         initialFirstVisibleItemIndex = initialScrollPosition.firstVisibleItemIndex,
         initialFirstVisibleItemScrollOffset = initialScrollPosition.firstVisibleItemScrollOffset
     )
+    val fastScrollController = rememberOverlayFastScrollerController()
+    val nestedScrollConnection = rememberFastScrollNestedScrollConnection(
+        controller = fastScrollController,
+        flingThresholdDpPerSec = fastScrollFlingThresholdDpPerSec,
+        onPeakVelocityRecorded = onRecordScrollPeakVelocity
+    )
+    val latestOnScrollStarted by rememberUpdatedState(onScrollStarted)
+
+    // 使用者開始捲動列表時自動收合頂部展開的功能列
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) {
+                    latestOnScrollStarted()
+                }
+            }
+    }
 
     // 穩定項目點擊回呼，避免大量資料夾快速捲動時重複建立閉包觸發重組
     val handleItemClick = remember(
@@ -345,7 +437,11 @@ private fun GridDirectoryList(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection)
+    ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
             state = gridState,
@@ -368,9 +464,10 @@ private fun GridDirectoryList(
             }
         }
 
-        // 懸浮快速捲軸疊加於列表上方，不壓縮格狀清單左右寬度
+        // 懸浮快速捲軸疊加於列表上方，僅在高速滑動時浮現，不壓縮格狀清單左右寬度
         OverlayFastScroller(
             gridState = gridState,
+            controller = fastScrollController,
             items = items,
             modifier = Modifier.fillMaxSize()
         )
@@ -385,10 +482,14 @@ private fun GridDirectoryList(
 private fun SingleColumnStreamList(
     currentPath: String,
     items: List<BrowserItem>,
+    sortTriggerId: Int,
     initialScrollPosition: DirectoryScrollPosition,
     screenWidthPx: Int,
     aspectRatioCache: ImageAspectRatioCache,
+    fastScrollFlingThresholdDpPerSec: Float,
     onSaveScrollPosition: (directoryPath: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
+    onScrollStarted: () -> Unit,
+    onRecordScrollPeakVelocity: (Int) -> Unit,
     onFolderClick: (BrowserItem) -> Unit,
     onImageClick: (BrowserItem) -> Unit
 ) {
@@ -396,6 +497,33 @@ private fun SingleColumnStreamList(
         initialFirstVisibleItemIndex = initialScrollPosition.firstVisibleItemIndex,
         initialFirstVisibleItemScrollOffset = initialScrollPosition.firstVisibleItemScrollOffset
     )
+    val fastScrollController = rememberOverlayFastScrollerController()
+    val nestedScrollConnection = rememberFastScrollNestedScrollConnection(
+        controller = fastScrollController,
+        flingThresholdDpPerSec = fastScrollFlingThresholdDpPerSec,
+        onPeakVelocityRecorded = onRecordScrollPeakVelocity
+    )
+    val latestOnScrollStarted by rememberUpdatedState(onScrollStarted)
+    var handledSortTriggerId by remember(currentPath) { mutableIntStateOf(sortTriggerId) }
+
+    // 僅在使用者於目前目錄點擊「隨機洗牌」或「名稱排序」時跳回頂部，避免覆寫返回上一層還原的捲動位置
+    LaunchedEffect(sortTriggerId) {
+        if (sortTriggerId != handledSortTriggerId) {
+            handledSortTriggerId = sortTriggerId
+            listState.scrollToItem(0)
+        }
+    }
+
+    // 使用者開始捲動列表時自動收合頂部展開的功能列
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) {
+                    latestOnScrollStarted()
+                }
+            }
+    }
 
     // 當目前目錄列表離開畫面（例如進入子資料夾或重新整理）時，自動保存當前捲動位置
     DisposableEffect(currentPath) {
@@ -408,7 +536,11 @@ private fun SingleColumnStreamList(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection)
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -445,9 +577,10 @@ private fun SingleColumnStreamList(
             }
         }
 
-        // 懸浮快速捲軸疊加於單欄列表上方，維持圖片滿版寬度 0dp 邊距
+        // 懸浮快速捲軸疊加於單欄列表上方，僅在高速滑動時浮現，維持圖片滿版寬度 0dp 邊距
         OverlayFastScroller(
             listState = listState,
+            controller = fastScrollController,
             items = items,
             modifier = Modifier.fillMaxSize()
         )
@@ -624,7 +757,11 @@ private fun StreamImageItem(
 }
 
 @Composable
-private fun PathBanner(currentPath: String) {
+private fun PathBanner(
+    currentPath: String,
+    isActionBarExpanded: Boolean,
+    onToggleActionBar: () -> Unit
+) {
     val scrollState = rememberScrollState()
     LaunchedEffect(currentPath) {
         scrollState.scrollTo(scrollState.maxValue)
@@ -637,25 +774,320 @@ private fun PathBanner(currentPath: String) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .statusBarsPadding()
+                .clickable(onClick = onToggleActionBar)
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(scrollState),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Folder,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = currentPath,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
             Icon(
-                imageVector = Icons.Rounded.Folder,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = currentPath,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                imageVector = if (isActionBarExpanded) {
+                    Icons.Rounded.ExpandLess
+                } else {
+                    Icons.Rounded.ExpandMore
+                },
+                contentDescription = if (isActionBarExpanded) "收合功能列" else "展開功能列",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .size(20.dp)
             )
         }
     }
+}
+
+/**
+ * 點擊 [PathBanner] 後滑出的單行精簡功能列：
+ * - 共用：返回上一層、重新整理、捲軸靈敏度設定。
+ * - 僅單欄圖片模式顯示：隨機洗牌、名稱排序。
+ */
+@Composable
+private fun DirectoryActionBar(
+    visible: Boolean,
+    layoutMode: DirectoryLayoutMode,
+    imageSortMode: ImageSortMode,
+    onNavigateUp: () -> Unit,
+    onRefresh: () -> Unit,
+    onShuffleImages: () -> Unit,
+    onRestoreNameSort: () -> Unit,
+    onOpenSensitivitySettings: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(animationSpec = tween(durationMillis = 180)) +
+            fadeIn(animationSpec = tween(durationMillis = 150)),
+        exit = shrinkVertically(animationSpec = tween(durationMillis = 150)) +
+            fadeOut(animationSpec = tween(durationMillis = 120))
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onNavigateUp) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回上一層"
+                        )
+                    }
+                    IconButton(onClick = onRefresh) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "重新整理資料夾"
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (layoutMode == DirectoryLayoutMode.SINGLE_COLUMN_STREAM) {
+                        SortModeIconButton(
+                            selected = imageSortMode == ImageSortMode.RANDOM,
+                            contentDescription = "隨機洗牌",
+                            onClick = onShuffleImages
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = null
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        SortModeIconButton(
+                            selected = imageSortMode == ImageSortMode.NAME,
+                            contentDescription = "名稱排序",
+                            onClick = onRestoreNameSort
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SortByAlpha,
+                                contentDescription = null
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+
+                    IconButton(onClick = onOpenSensitivitySettings) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "捲軸靈敏度設定"
+                        )
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortModeIconButton(
+    selected: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit
+) {
+    if (selected) {
+        FilledTonalIconButton(
+            onClick = onClick,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ),
+            modifier = Modifier.semantics {
+                this.selected = true
+                this.contentDescription = contentDescription
+            },
+            content = icon
+        )
+    } else {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.semantics {
+                this.selected = false
+                this.contentDescription = contentDescription
+            },
+            content = icon
+        )
+    }
+}
+
+/**
+ * 捲軸靈敏度設定彈窗：顯示上次滑動速度參考值、門檻調整滑桿、一鍵快選與重設預設值。
+ */
+@Composable
+private fun FastScrollSensitivityDialog(
+    flingThresholdDpPerSec: Float,
+    lastScrollVelocityDpPerSec: Int?,
+    onThresholdChange: (Float) -> Unit,
+    onResetDefault: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val step = FastScrollCalculator.FLING_THRESHOLD_STEP_DP_PER_SEC
+    val dragThreshold = FastScrollCalculator.calculateDragThresholdDpPerSec(flingThresholdDpPerSec)
+    val stepsCount = (
+        (FastScrollCalculator.MAX_FLING_THRESHOLD_DP_PER_SEC -
+            FastScrollCalculator.MIN_FLING_THRESHOLD_DP_PER_SEC) / step
+        ).roundToInt() - 1
+
+    val presets = remember {
+        listOf(
+            "靈敏" to 1000f,
+            "適中" to 2000f,
+            "嚴格" to 3000f
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(text = "捲軸靈敏度設定")
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val lastVelocityText = if (lastScrollVelocityDpPerSec != null) {
+                            "上次滑動速度：${formatDpPerSec(lastScrollVelocityDpPerSec)} dp/s"
+                        } else {
+                            "上次滑動速度：尚未偵測到滑動"
+                        }
+                        Text(
+                            text = lastVelocityText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "甩動門檻：${formatDpPerSec(flingThresholdDpPerSec.roundToInt())} dp/s" +
+                                "・連續拖曳：${formatDpPerSec(dragThreshold.roundToInt())} dp/s",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "觸發門檻",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${formatDpPerSec(flingThresholdDpPerSec.roundToInt())} dp/s",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = flingThresholdDpPerSec,
+                        onValueChange = { rawValue ->
+                            val snapped = (rawValue / step).roundToInt() * step
+                            onThresholdChange(FastScrollCalculator.clampThresholdDpPerSec(snapped))
+                        },
+                        valueRange = FastScrollCalculator.MIN_FLING_THRESHOLD_DP_PER_SEC..
+                            FastScrollCalculator.MAX_FLING_THRESHOLD_DP_PER_SEC,
+                        steps = stepsCount
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "較靈敏（輕滑出現）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "較嚴格（快甩才出現）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { (label, value) ->
+                        val isPresetActive = abs(flingThresholdDpPerSec - value) < 1f
+                        if (isPresetActive) {
+                            Button(
+                                onClick = { onThresholdChange(value) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = label, maxLines = 1)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onThresholdChange(value) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = label, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onResetDefault) {
+                Text(text = "重設預設值")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "關閉")
+            }
+        }
+    )
+}
+
+private fun formatDpPerSec(value: Int): String {
+    return String.format(Locale.US, "%,d", value)
 }
 
 @Composable

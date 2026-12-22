@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlin.random.Random
 
 /**
  * [DirectoryScanner]、版面模式切換、分組排序與第二層四宮格封面解析規則的純 JVM 單元測試。
@@ -356,5 +357,79 @@ class DirectoryScannerTest {
 
         val result = scanner.scanDirectory(missingDir)
         assertTrue(result is DirectoryScanResult.Error)
+    }
+
+    @Test
+    fun `shuffleImagesPreservingGroups 僅應打亂圖片群組並維持資料夾與非圖片檔置頂升冪排序`() {
+        val original = listOf(
+            BrowserItem("z_file.txt", "/z_file.txt", MediaEntryType.OTHER_FILE, displayExtension = "TXT"),
+            BrowserItem("img_03.jpg", "/img_03.jpg", MediaEntryType.IMAGE),
+            BrowserItem("DirB", "/DirB", MediaEntryType.FOLDER),
+            BrowserItem("img_01.jpg", "/img_01.jpg", MediaEntryType.IMAGE),
+            BrowserItem("a_file.pdf", "/a_file.pdf", MediaEntryType.OTHER_FILE, displayExtension = "PDF"),
+            BrowserItem("dirA", "/dirA", MediaEntryType.FOLDER),
+            BrowserItem("img_02.jpg", "/img_02.jpg", MediaEntryType.IMAGE),
+            BrowserItem("img_04.jpg", "/img_04.jpg", MediaEntryType.IMAGE),
+            BrowserItem("img_05.jpg", "/img_05.jpg", MediaEntryType.IMAGE),
+            BrowserItem("img_06.jpg", "/img_06.jpg", MediaEntryType.IMAGE)
+        )
+
+        val shuffled = shuffleImagesPreservingGroups(original, Random(42))
+
+        // 前 4 項必須固定為「資料夾（升冪） -> 非圖片檔（升冪）」，絕不穿插圖片
+        assertEquals(
+            listOf("dirA", "DirB", "a_file.pdf", "z_file.txt"),
+            shuffled.take(4).map { it.name }
+        )
+        assertEquals(
+            listOf(
+                MediaEntryType.FOLDER,
+                MediaEntryType.FOLDER,
+                MediaEntryType.OTHER_FILE,
+                MediaEntryType.OTHER_FILE
+            ),
+            shuffled.take(4).map { it.type }
+        )
+
+        // 後 6 項必須皆為圖片、集合完整不遺漏，且順序確實已被打亂
+        val originalImages = listOf(
+            "img_01.jpg", "img_02.jpg", "img_03.jpg",
+            "img_04.jpg", "img_05.jpg", "img_06.jpg"
+        )
+        val shuffledImages = shuffled.drop(4)
+        assertTrue(shuffledImages.all { it.type == MediaEntryType.IMAGE })
+        assertEquals(originalImages.toSet(), shuffledImages.map { it.name }.toSet())
+        assertTrue(
+            "使用固定種子洗牌後圖片順序應不同於升冪排序",
+            shuffledImages.map { it.name } != originalImages
+        )
+
+        // 透過 SingleColumnBrowserItemComparator 應可完整恢復名稱升冪排序
+        val restored = shuffled.sortedWith(SingleColumnBrowserItemComparator)
+        assertEquals(
+            listOf("dirA", "DirB", "a_file.pdf", "z_file.txt") + originalImages,
+            restored.map { it.name }
+        )
+    }
+
+    @Test
+    fun `shuffleImagesPreservingGroups 面對空清單、無圖片或單張圖片應安全回傳`() {
+        assertEquals(emptyList<BrowserItem>(), shuffleImagesPreservingGroups(emptyList(), Random(1)))
+
+        val noImageItems = listOf(
+            BrowserItem("b.txt", "/b.txt", MediaEntryType.OTHER_FILE, displayExtension = "TXT"),
+            BrowserItem("Folder", "/Folder", MediaEntryType.FOLDER),
+            BrowserItem("a.txt", "/a.txt", MediaEntryType.OTHER_FILE, displayExtension = "TXT")
+        )
+        assertEquals(
+            listOf("Folder", "a.txt", "b.txt"),
+            shuffleImagesPreservingGroups(noImageItems, Random(1)).map { it.name }
+        )
+
+        val singleImageItems = noImageItems + BrowserItem("only.png", "/only.png", MediaEntryType.IMAGE)
+        assertEquals(
+            listOf("Folder", "a.txt", "b.txt", "only.png"),
+            shuffleImagesPreservingGroups(singleImageItems, Random(1)).map { it.name }
+        )
     }
 }

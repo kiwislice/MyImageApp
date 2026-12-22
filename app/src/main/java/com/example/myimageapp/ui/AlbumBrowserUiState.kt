@@ -2,7 +2,19 @@ package com.example.myimageapp.ui
 
 import com.example.myimageapp.domain.BrowserItem
 import com.example.myimageapp.domain.DirectoryLayoutMode
+import com.example.myimageapp.domain.FastScrollCalculator
 import com.example.myimageapp.domain.StorageRoot
+
+/**
+ * 單欄圖片模式的圖片排序方式。
+ */
+enum class ImageSortMode {
+    /** 依檔名升冪排序（忽略大小寫）。 */
+    NAME,
+
+    /** 僅隨機洗牌圖片群組，資料夾與非圖片檔案固定維持在上方並依名稱排序。 */
+    RANDOM
+}
 
 /**
  * 單一目錄列表的捲動位置紀錄（同時適用於格狀模式與單欄模式）。
@@ -24,7 +36,11 @@ data class AlbumBrowserUiState(
     val isLoadingDirectory: Boolean = false,
     val layoutMode: DirectoryLayoutMode = DirectoryLayoutMode.GRID,
     val items: List<BrowserItem> = emptyList(),
+    val imageSortMode: ImageSortMode = ImageSortMode.NAME,
+    val sortTriggerId: Int = 0,
     val initialScrollPosition: DirectoryScrollPosition = DirectoryScrollPosition(),
+    val fastScrollFlingThresholdDpPerSec: Float = FastScrollCalculator.DEFAULT_FLING_THRESHOLD_DP_PER_SEC,
+    val lastScrollVelocityDpPerSec: Int? = null,
     val errorMessage: String? = null,
     val viewingImage: BrowserItem? = null
 ) {

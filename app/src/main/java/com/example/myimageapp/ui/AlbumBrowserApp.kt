@@ -58,11 +58,14 @@ fun AlbumBrowserApp(
         } else {
             // 全螢幕檢視採覆蓋層方式呈現，避免卸載列表而遺失捲動位置
             DirectoryBrowserScreen(
-                activeRoot = activeRoot,
                 currentPath = currentPath,
                 layoutMode = uiState.layoutMode,
                 items = uiState.items,
+                imageSortMode = uiState.imageSortMode,
+                sortTriggerId = uiState.sortTriggerId,
                 initialScrollPosition = uiState.initialScrollPosition,
+                fastScrollFlingThresholdDpPerSec = uiState.fastScrollFlingThresholdDpPerSec,
+                lastScrollVelocityDpPerSec = uiState.lastScrollVelocityDpPerSec,
                 isLoading = uiState.isLoadingDirectory,
                 errorMessage = uiState.errorMessage,
                 aspectRatioCache = viewModel.imageAspectRatioCache,
@@ -71,7 +74,12 @@ fun AlbumBrowserApp(
                 onNavigateUp = viewModel::navigateUp,
                 onRefresh = viewModel::refreshCurrentLocation,
                 onFolderClick = viewModel::openFolder,
-                onImageClick = viewModel::openImage
+                onImageClick = viewModel::openImage,
+                onShuffleImages = viewModel::shuffleSingleColumnImages,
+                onRestoreNameSort = viewModel::restoreNameSort,
+                onUpdateFastScrollThreshold = viewModel::updateFastScrollThreshold,
+                onResetFastScrollThreshold = viewModel::resetFastScrollThreshold,
+                onRecordScrollPeakVelocity = viewModel::recordScrollPeakVelocity
             )
         }
 

@@ -1,6 +1,8 @@
 package com.example.myimageapp.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -121,5 +123,50 @@ class FastScrollCalculatorTest {
         // 超界索引應夾限至 1..totalItems
         assertEquals("1 / 29", FastScrollCalculator.formatPositionText(-2, 29))
         assertEquals("29 / 29", FastScrollCalculator.formatPositionText(99, 29))
+    }
+
+    @Test
+    fun `clampThresholdDpPerSec 應將數值夾限於 500 至 4000 並處理 NaN`() {
+        assertEquals(500f, FastScrollCalculator.clampThresholdDpPerSec(100f), 0.0001f)
+        assertEquals(500f, FastScrollCalculator.clampThresholdDpPerSec(-200f), 0.0001f)
+        assertEquals(1800f, FastScrollCalculator.clampThresholdDpPerSec(1800f), 0.0001f)
+        assertEquals(4000f, FastScrollCalculator.clampThresholdDpPerSec(9000f), 0.0001f)
+        assertEquals(
+            FastScrollCalculator.DEFAULT_FLING_THRESHOLD_DP_PER_SEC,
+            FastScrollCalculator.clampThresholdDpPerSec(Float.NaN),
+            0.0001f
+        )
+    }
+
+    @Test
+    fun `shouldShowForFling 應依甩動門檻與絕對值正確判斷`() {
+        // 預設 2000 dp/s：慢速不顯示，達門檻與快甩（含負值上滑）皆顯示
+        assertFalse(FastScrollCalculator.shouldShowForFling(0f, 2000f))
+        assertFalse(FastScrollCalculator.shouldShowForFling(1999.9f, 2000f))
+        assertFalse(FastScrollCalculator.shouldShowForFling(-1200f, 2000f))
+        assertTrue(FastScrollCalculator.shouldShowForFling(2000f, 2000f))
+        assertTrue(FastScrollCalculator.shouldShowForFling(-2500f, 2000f))
+        assertFalse(FastScrollCalculator.shouldShowForFling(Float.NaN, 2000f))
+
+        // 門檻超界應自動夾限後再判斷
+        assertFalse(FastScrollCalculator.shouldShowForFling(499f, 100f))
+        assertTrue(FastScrollCalculator.shouldShowForFling(500f, 100f))
+        assertFalse(FastScrollCalculator.shouldShowForFling(3999f, 6000f))
+        assertTrue(FastScrollCalculator.shouldShowForFling(4000f, 6000f))
+    }
+
+    @Test
+    fun `shouldShowForDrag 應連動為甩動門檻的百分之七十五`() {
+        // 門檻 2000 -> 拖曳門檻 1500
+        assertEquals(1500f, FastScrollCalculator.calculateDragThresholdDpPerSec(2000f), 0.0001f)
+        assertFalse(FastScrollCalculator.shouldShowForDrag(1499f, 2000f))
+        assertTrue(FastScrollCalculator.shouldShowForDrag(1500f, 2000f))
+        assertTrue(FastScrollCalculator.shouldShowForDrag(-1600f, 2000f))
+        assertFalse(FastScrollCalculator.shouldShowForDrag(Float.NaN, 2000f))
+
+        // 門檻 1000 -> 拖曳門檻 750
+        assertEquals(750f, FastScrollCalculator.calculateDragThresholdDpPerSec(1000f), 0.0001f)
+        assertFalse(FastScrollCalculator.shouldShowForDrag(749f, 1000f))
+        assertTrue(FastScrollCalculator.shouldShowForDrag(750f, 1000f))
     }
 }

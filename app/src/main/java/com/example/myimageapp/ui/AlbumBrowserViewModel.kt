@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.myimageapp.data.AndroidStorageRootProvider
+import com.example.myimageapp.data.FastScrollPreferences
 import com.example.myimageapp.data.FolderCoverCache
 import com.example.myimageapp.data.ImageAspectRatioCache
 import com.example.myimageapp.data.StorageRootProvider
@@ -12,7 +13,9 @@ import com.example.myimageapp.domain.DirectoryLayoutMode
 import com.example.myimageapp.domain.DirectoryScanResult
 import com.example.myimageapp.domain.DirectoryScanner
 import com.example.myimageapp.domain.MediaEntryType
+import com.example.myimageapp.domain.SingleColumnBrowserItemComparator
 import com.example.myimageapp.domain.StorageRoot
+import com.example.myimageapp.domain.shuffleImagesPreservingGroups
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,13 +32,18 @@ import java.io.IOException
 class AlbumBrowserViewModel(application: Application) : AndroidViewModel(application) {
     private val directoryScanner = DirectoryScanner()
     private val storageRootProvider: StorageRootProvider = AndroidStorageRootProvider(application)
+    private val fastScrollPreferences = FastScrollPreferences(application)
     val imageAspectRatioCache = ImageAspectRatioCache()
     val folderCoverCache = FolderCoverCache(application, directoryScanner)
 
     /** 以正規化資料夾路徑為 key，保存各層目錄的捲動位置。 */
     private val scrollPositions = mutableMapOf<String, DirectoryScrollPosition>()
 
-    private val _uiState = MutableStateFlow(AlbumBrowserUiState())
+    private val _uiState = MutableStateFlow(
+        AlbumBrowserUiState(
+            fastScrollFlingThresholdDpPerSec = fastScrollPreferences.getFlingThresholdDpPerSec()
+        )
+    )
     val uiState: StateFlow<AlbumBrowserUiState> = _uiState.asStateFlow()
 
     private var scanJob: Job? = null
@@ -52,7 +60,10 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
             prefetchRatioJob?.cancel()
             loadRootsJob?.cancel()
             scrollPositions.clear()
-            _uiState.value = AlbumBrowserUiState(hasStoragePermission = false)
+            _uiState.value = AlbumBrowserUiState(
+                hasStoragePermission = false,
+                fastScrollFlingThresholdDpPerSec = fastScrollPreferences.getFlingThresholdDpPerSec()
+            )
             return
         }
 
@@ -108,6 +119,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
             it.copy(
                 activeRoot = root,
                 currentDirectoryPath = root.path,
+                imageSortMode = ImageSortMode.NAME,
                 initialScrollPosition = DirectoryScrollPosition(),
                 viewingImage = null,
                 errorMessage = null
@@ -126,6 +138,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update {
             it.copy(
                 currentDirectoryPath = item.path,
+                imageSortMode = ImageSortMode.NAME,
                 initialScrollPosition = DirectoryScrollPosition(),
                 viewingImage = null,
                 errorMessage = null
@@ -168,6 +181,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update {
             it.copy(
                 currentDirectoryPath = parentDir.absolutePath,
+                imageSortMode = ImageSortMode.NAME,
                 errorMessage = null
             )
         }
@@ -214,6 +228,72 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(viewingImage = null) }
     }
 
+    /**
+     * 單欄模式下於記憶體內隨機洗牌圖片（不重新掃描磁碟）：
+     * - 資料夾與非圖片檔案固定維持在最上方且保持名稱升冪排序。
+     * - 即使目前已在隨機模式，再次點擊仍會立即重新洗牌並遞增 [AlbumBrowserUiState.sortTriggerId] 回到頂部。
+     */
+    fun shuffleSingleColumnImages() {
+        _uiState.update { state ->
+            if (state.layoutMode != DirectoryLayoutMode.SINGLE_COLUMN_STREAM || state.items.isEmpty()) {
+                return@update state
+            }
+            val shuffled = shuffleImagesPreservingGroups(state.items)
+            state.copy(
+                items = shuffled,
+                imageSortMode = ImageSortMode.RANDOM,
+                sortTriggerId = state.sortTriggerId + 1
+            )
+        }
+    }
+
+    /**
+     * 單欄模式下於記憶體內恢復名稱升冪排序（不重新掃描磁碟），並觸發列表回到頂部。
+     */
+    fun restoreNameSort() {
+        _uiState.update { state ->
+            if (state.layoutMode != DirectoryLayoutMode.SINGLE_COLUMN_STREAM || state.items.isEmpty()) {
+                return@update state
+            }
+            val sorted = state.items.sortedWith(SingleColumnBrowserItemComparator)
+            state.copy(
+                items = sorted,
+                imageSortMode = ImageSortMode.NAME,
+                sortTriggerId = state.sortTriggerId + 1
+            )
+        }
+    }
+
+    /**
+     * 更新快速捲軸甩動門檻（dp/sec），即時寫入 SharedPreferences 並同步至畫面狀態。
+     */
+    fun updateFastScrollThreshold(thresholdDpPerSec: Float) {
+        val saved = fastScrollPreferences.setFlingThresholdDpPerSec(thresholdDpPerSec)
+        _uiState.update { it.copy(fastScrollFlingThresholdDpPerSec = saved) }
+    }
+
+    /**
+     * 將快速捲軸甩動門檻重設為預設值（2,000 dp/s）。
+     */
+    fun resetFastScrollThreshold() {
+        val saved = fastScrollPreferences.resetFlingThresholdDpPerSec()
+        _uiState.update { it.copy(fastScrollFlingThresholdDpPerSec = saved) }
+    }
+
+    /**
+     * 記錄最近一次在目錄列表偵測到的滑動峰值速度（dp/sec），供靈敏度設定視窗參考。
+     */
+    fun recordScrollPeakVelocity(velocityDpPerSec: Int) {
+        val safeVelocity = velocityDpPerSec.coerceAtLeast(0)
+        _uiState.update { state ->
+            if (state.lastScrollVelocityDpPerSec == safeVelocity) {
+                state
+            } else {
+                state.copy(lastScrollVelocityDpPerSec = safeVelocity)
+            }
+        }
+    }
+
     private fun returnToStorageRoots() {
         scanJob?.cancel()
         prefetchRatioJob?.cancel()
@@ -225,6 +305,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
                 isLoadingDirectory = false,
                 layoutMode = DirectoryLayoutMode.GRID,
                 items = emptyList(),
+                imageSortMode = ImageSortMode.NAME,
                 initialScrollPosition = DirectoryScrollPosition(),
                 errorMessage = null,
                 viewingImage = null
@@ -273,6 +354,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
                             isLoadingDirectory = false,
                             layoutMode = result.layoutMode,
                             items = result.items,
+                            imageSortMode = ImageSortMode.NAME,
                             initialScrollPosition = clampedPosition,
                             errorMessage = null
                         )
@@ -294,6 +376,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
                             isLoadingDirectory = false,
                             layoutMode = DirectoryLayoutMode.GRID,
                             items = emptyList(),
+                            imageSortMode = ImageSortMode.NAME,
                             initialScrollPosition = DirectoryScrollPosition(),
                             errorMessage = result.message
                         )

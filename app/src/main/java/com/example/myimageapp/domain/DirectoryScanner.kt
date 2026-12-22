@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.random.Random
 
 /**
  * 格狀模式檔案排序規則：
@@ -63,6 +64,25 @@ object SingleColumnBrowserItemComparator : Comparator<BrowserItem> {
     override fun compare(first: BrowserItem, second: BrowserItem): Int {
         return comparator.compare(first, second)
     }
+}
+
+/**
+ * 單欄圖片模式隨機洗牌：
+ * - 僅隨機打亂 [MediaEntryType.IMAGE] 群組。
+ * - [MediaEntryType.FOLDER] 與 [MediaEntryType.OTHER_FILE] 維持固定於最上方，
+ *   並保持 [SingleColumnBrowserItemComparator] 的名稱升冪排序，絕不穿插進圖片流中。
+ */
+fun shuffleImagesPreservingGroups(
+    items: List<BrowserItem>,
+    random: Random = Random.Default
+): List<BrowserItem> {
+    val nonImages = items
+        .filter { it.type != MediaEntryType.IMAGE }
+        .sortedWith(SingleColumnBrowserItemComparator)
+    val shuffledImages = items
+        .filter { it.type == MediaEntryType.IMAGE }
+        .shuffled(random)
+    return nonImages + shuffledImages
 }
 
 /**

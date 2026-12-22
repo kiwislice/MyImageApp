@@ -1,11 +1,64 @@
 package com.example.myimageapp.domain
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 純 Kotlin 快速捲軸比例、目標索引與進度文字計算工具（不依賴 Android API，方便執行 JVM 單元測試）。
+ * 純 Kotlin 快速捲軸比例、目標索引、速度門檻與進度文字計算工具（不依賴 Android API，方便執行 JVM 單元測試）。
  */
 object FastScrollCalculator {
+    /** 快速捲軸甩動速度門檻下限（dp/sec）。 */
+    const val MIN_FLING_THRESHOLD_DP_PER_SEC = 500f
+
+    /** 快速捲軸甩動速度門檻上限（dp/sec）。 */
+    const val MAX_FLING_THRESHOLD_DP_PER_SEC = 4000f
+
+    /** 快速捲軸預設甩動速度門檻（dp/sec）。 */
+    const val DEFAULT_FLING_THRESHOLD_DP_PER_SEC = 2000f
+
+    /** 靈敏度設定滑桿步進單位（dp/sec）。 */
+    const val FLING_THRESHOLD_STEP_DP_PER_SEC = 100f
+
+    /** 連續拖曳速度門檻相對於甩動門檻的比例。 */
+    const val DRAG_THRESHOLD_RATIO = 0.75f
+
+    /**
+     * 將甩動門檻夾限於合法範圍 [500f..4000f]，若為 NaN 則回傳預設值 `2000f`。
+     */
+    fun clampThresholdDpPerSec(value: Float): Float {
+        if (value.isNaN()) return DEFAULT_FLING_THRESHOLD_DP_PER_SEC
+        return value.coerceIn(MIN_FLING_THRESHOLD_DP_PER_SEC, MAX_FLING_THRESHOLD_DP_PER_SEC)
+    }
+
+    /**
+     * 計算與甩動門檻連動的連續拖曳顯示門檻（`flingThresholdDpPerSec * 0.75f`）。
+     */
+    fun calculateDragThresholdDpPerSec(flingThresholdDpPerSec: Float): Float {
+        return clampThresholdDpPerSec(flingThresholdDpPerSec) * DRAG_THRESHOLD_RATIO
+    }
+
+    /**
+     * 判斷離手甩動速度（dp/sec）是否足以喚出懸浮快速捲軸。
+     */
+    fun shouldShowForFling(
+        velocityDpPerSec: Float,
+        flingThresholdDpPerSec: Float
+    ): Boolean {
+        if (velocityDpPerSec.isNaN()) return false
+        return abs(velocityDpPerSec) >= clampThresholdDpPerSec(flingThresholdDpPerSec)
+    }
+
+    /**
+     * 判斷連續拖曳速度（dp/sec）是否足以喚出懸浮快速捲軸。
+     */
+    fun shouldShowForDrag(
+        dragVelocityDpPerSec: Float,
+        flingThresholdDpPerSec: Float
+    ): Boolean {
+        if (dragVelocityDpPerSec.isNaN()) return false
+        return abs(dragVelocityDpPerSec) >= calculateDragThresholdDpPerSec(flingThresholdDpPerSec)
+    }
+
     /**
      * 依據目前列表狀態計算捲軸把手的相對位置比例（0f..1f）。
      * - 項目總數 <= 1 時固定回傳 `0f`。
