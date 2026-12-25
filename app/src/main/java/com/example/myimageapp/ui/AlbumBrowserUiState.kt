@@ -3,6 +3,7 @@ package com.example.myimageapp.ui
 import com.example.myimageapp.domain.BrowserItem
 import com.example.myimageapp.domain.DirectoryLayoutMode
 import com.example.myimageapp.domain.FastScrollCalculator
+import com.example.myimageapp.domain.GridSortMode
 import com.example.myimageapp.domain.StorageRoot
 
 /**
@@ -36,6 +37,7 @@ data class AlbumBrowserUiState(
     val isLoadingDirectory: Boolean = false,
     val layoutMode: DirectoryLayoutMode = DirectoryLayoutMode.GRID,
     val items: List<BrowserItem> = emptyList(),
+    val gridSortMode: GridSortMode = GridSortMode.NAME,
     val imageSortMode: ImageSortMode = ImageSortMode.NAME,
     val sortTriggerId: Int = 0,
     val initialScrollPosition: DirectoryScrollPosition = DirectoryScrollPosition(),

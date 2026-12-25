@@ -12,10 +12,12 @@ import com.example.myimageapp.domain.BrowserItem
 import com.example.myimageapp.domain.DirectoryLayoutMode
 import com.example.myimageapp.domain.DirectoryScanResult
 import com.example.myimageapp.domain.DirectoryScanner
+import com.example.myimageapp.domain.GridSortMode
 import com.example.myimageapp.domain.MediaEntryType
 import com.example.myimageapp.domain.SingleColumnBrowserItemComparator
 import com.example.myimageapp.domain.StorageRoot
 import com.example.myimageapp.domain.shuffleImagesPreservingGroups
+import com.example.myimageapp.domain.sortGridItems
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -119,6 +121,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
             it.copy(
                 activeRoot = root,
                 currentDirectoryPath = root.path,
+                gridSortMode = GridSortMode.NAME,
                 imageSortMode = ImageSortMode.NAME,
                 initialScrollPosition = DirectoryScrollPosition(),
                 viewingImage = null,
@@ -138,6 +141,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update {
             it.copy(
                 currentDirectoryPath = item.path,
+                gridSortMode = GridSortMode.NAME,
                 imageSortMode = ImageSortMode.NAME,
                 initialScrollPosition = DirectoryScrollPosition(),
                 viewingImage = null,
@@ -181,6 +185,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update {
             it.copy(
                 currentDirectoryPath = parentDir.absolutePath,
+                gridSortMode = GridSortMode.NAME,
                 imageSortMode = ImageSortMode.NAME,
                 errorMessage = null
             )
@@ -226,6 +231,41 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
      */
     fun closeImageViewer() {
         _uiState.update { it.copy(viewingImage = null) }
+    }
+
+    /**
+     * 格狀模式下於記憶體內依異動時間逆排（最新優先，不重新掃描磁碟），並觸發列表回到頂部。
+     */
+    fun sortGridByTimeDescending() {
+        applyGridSortMode(GridSortMode.TIME_DESC)
+    }
+
+    /**
+     * 格狀模式下於記憶體內依異動時間順排（最舊優先，不重新掃描磁碟），並觸發列表回到頂部。
+     */
+    fun sortGridByTimeAscending() {
+        applyGridSortMode(GridSortMode.TIME_ASC)
+    }
+
+    /**
+     * 格狀模式下於記憶體內恢復名稱升冪排序（不重新掃描磁碟），並觸發列表回到頂部。
+     */
+    fun restoreGridNameSort() {
+        applyGridSortMode(GridSortMode.NAME)
+    }
+
+    private fun applyGridSortMode(sortMode: GridSortMode) {
+        _uiState.update { state ->
+            if (state.layoutMode != DirectoryLayoutMode.GRID || state.items.isEmpty()) {
+                return@update state
+            }
+            val sorted = sortGridItems(state.items, sortMode)
+            state.copy(
+                items = sorted,
+                gridSortMode = sortMode,
+                sortTriggerId = state.sortTriggerId + 1
+            )
+        }
     }
 
     /**
@@ -305,6 +345,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
                 isLoadingDirectory = false,
                 layoutMode = DirectoryLayoutMode.GRID,
                 items = emptyList(),
+                gridSortMode = GridSortMode.NAME,
                 imageSortMode = ImageSortMode.NAME,
                 initialScrollPosition = DirectoryScrollPosition(),
                 errorMessage = null,
@@ -354,6 +395,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
                             isLoadingDirectory = false,
                             layoutMode = result.layoutMode,
                             items = result.items,
+                            gridSortMode = GridSortMode.NAME,
                             imageSortMode = ImageSortMode.NAME,
                             initialScrollPosition = clampedPosition,
                             errorMessage = null
@@ -376,6 +418,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
                             isLoadingDirectory = false,
                             layoutMode = DirectoryLayoutMode.GRID,
                             items = emptyList(),
+                            gridSortMode = GridSortMode.NAME,
                             imageSortMode = ImageSortMode.NAME,
                             initialScrollPosition = DirectoryScrollPosition(),
                             errorMessage = result.message

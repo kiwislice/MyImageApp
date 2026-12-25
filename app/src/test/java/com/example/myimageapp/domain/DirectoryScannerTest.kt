@@ -432,4 +432,136 @@ class DirectoryScannerTest {
             shuffleImagesPreservingGroups(singleImageItems, Random(1)).map { it.name }
         )
     }
+
+    @Test
+    fun `sortGridItems 應依異動時間順逆排與名稱升冪排序且資料夾永遠優先於非圖片檔`() {
+        val items = listOf(
+            // 非圖片檔即使擁有最新時間戳，仍必須排在所有資料夾後面
+            BrowserItem(
+                name = "newest_doc.pdf",
+                path = "/newest_doc.pdf",
+                type = MediaEntryType.OTHER_FILE,
+                displayExtension = "PDF",
+                lastModifiedMillis = 9_000_000_000_000L
+            ),
+            BrowserItem(
+                name = "old_note.txt",
+                path = "/old_note.txt",
+                type = MediaEntryType.OTHER_FILE,
+                displayExtension = "TXT",
+                lastModifiedMillis = 1_000L
+            ),
+            BrowserItem(
+                name = "same_time_b.txt",
+                path = "/same_time_b.txt",
+                type = MediaEntryType.OTHER_FILE,
+                displayExtension = "TXT",
+                lastModifiedMillis = 5_000L
+            ),
+            BrowserItem(
+                name = "Same_time_a.txt",
+                path = "/Same_time_a.txt",
+                type = MediaEntryType.OTHER_FILE,
+                displayExtension = "TXT",
+                lastModifiedMillis = 5_000L
+            ),
+            // 資料夾包含大跨度 Long 時間戳與相同時間戳，驗證 compareTo 無溢位與次排序穩定性
+            BrowserItem(
+                name = "dir_oldest",
+                path = "/dir_oldest",
+                type = MediaEntryType.FOLDER,
+                lastModifiedMillis = 100L
+            ),
+            BrowserItem(
+                name = "dir_tie_z",
+                path = "/dir_tie_z",
+                type = MediaEntryType.FOLDER,
+                lastModifiedMillis = 2_000_000_000_000L
+            ),
+            BrowserItem(
+                name = "Dir_tie_a",
+                path = "/Dir_tie_a",
+                type = MediaEntryType.FOLDER,
+                lastModifiedMillis = 2_000_000_000_000L
+            ),
+            BrowserItem(
+                name = "dir_newest",
+                path = "/dir_newest",
+                type = MediaEntryType.FOLDER,
+                lastModifiedMillis = 5_000_000_000_000L
+            )
+        )
+
+        // TIME_DESC：資料夾最新優先（同時間依名稱升冪） -> 非圖片檔最新優先（同時間依名稱升冪）
+        assertEquals(
+            listOf(
+                "dir_newest",
+                "Dir_tie_a",
+                "dir_tie_z",
+                "dir_oldest",
+                "newest_doc.pdf",
+                "Same_time_a.txt",
+                "same_time_b.txt",
+                "old_note.txt"
+            ),
+            sortGridItems(items, GridSortMode.TIME_DESC).map { it.name }
+        )
+
+        // TIME_ASC：資料夾最舊優先（同時間依名稱升冪） -> 非圖片檔最舊優先（同時間依名稱升冪）
+        assertEquals(
+            listOf(
+                "dir_oldest",
+                "Dir_tie_a",
+                "dir_tie_z",
+                "dir_newest",
+                "old_note.txt",
+                "Same_time_a.txt",
+                "same_time_b.txt",
+                "newest_doc.pdf"
+            ),
+            sortGridItems(items, GridSortMode.TIME_ASC).map { it.name }
+        )
+
+        // NAME：資料夾依名稱升冪 -> 非圖片檔依名稱升冪
+        assertEquals(
+            listOf(
+                "dir_newest",
+                "dir_oldest",
+                "Dir_tie_a",
+                "dir_tie_z",
+                "newest_doc.pdf",
+                "old_note.txt",
+                "Same_time_a.txt",
+                "same_time_b.txt"
+            ),
+            sortGridItems(items, GridSortMode.NAME).map { it.name }
+        )
+    }
+
+    @Test
+    fun `scanDirectorySync 應將 File lastModified 正確帶入 BrowserItem`() {
+        val root = tempFolder.root
+        val dirOld = File(root, "01_OldDir").apply {
+            mkdir()
+            setLastModified(1_700_000_000_000L)
+        }
+        val dirNew = File(root, "02_NewDir").apply {
+            mkdir()
+            setLastModified(1_710_000_000_000L)
+        }
+
+        val scanner = DirectoryScanner()
+        val result = scanner.scanDirectorySync(root) as DirectoryScanResult.Success
+        assertEquals(DirectoryLayoutMode.GRID, result.layoutMode)
+
+        val timeByName = result.items.associate { it.name to it.lastModifiedMillis }
+        assertEquals(dirOld.lastModified(), timeByName["01_OldDir"])
+        assertEquals(dirNew.lastModified(), timeByName["02_NewDir"])
+        assertTrue(timeByName["02_NewDir"]!! > timeByName["01_OldDir"]!!)
+
+        assertEquals(
+            listOf("02_NewDir", "01_OldDir"),
+            sortGridItems(result.items, GridSortMode.TIME_DESC).map { it.name }
+        )
+    }
 }

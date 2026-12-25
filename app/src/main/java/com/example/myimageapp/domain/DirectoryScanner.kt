@@ -42,6 +42,66 @@ object GridBrowserItemComparator : Comparator<BrowserItem> {
 }
 
 /**
+ * 格狀模式 [BrowserItem] 異動時間逆排（新→舊）比較器：
+ * 1. 資料夾永遠優先於非圖片檔案。
+ * 2. 各自群組內依 [BrowserItem.lastModifiedMillis] 由大到小排序（使用 compareTo 避免 Long 溢位）。
+ * 3. 時間相同時以檔名升冪（忽略大小寫，再以原字元序）作為穩定次排序。
+ */
+object GridTimeDescBrowserItemComparator : Comparator<BrowserItem> {
+    override fun compare(first: BrowserItem, second: BrowserItem): Int {
+        val groupCompare = (if (first.type == MediaEntryType.FOLDER) 0 else 1)
+            .compareTo(if (second.type == MediaEntryType.FOLDER) 0 else 1)
+        if (groupCompare != 0) return groupCompare
+
+        val timeCompare = second.lastModifiedMillis.compareTo(first.lastModifiedMillis)
+        if (timeCompare != 0) return timeCompare
+
+        val lowerNameCompare = first.name.lowercase(Locale.ROOT)
+            .compareTo(second.name.lowercase(Locale.ROOT))
+        if (lowerNameCompare != 0) return lowerNameCompare
+
+        return first.name.compareTo(second.name)
+    }
+}
+
+/**
+ * 格狀模式 [BrowserItem] 異動時間順排（舊→新）比較器：
+ * 1. 資料夾永遠優先於非圖片檔案。
+ * 2. 各自群組內依 [BrowserItem.lastModifiedMillis] 由小到大排序（使用 compareTo 避免 Long 溢位）。
+ * 3. 時間相同時以檔名升冪（忽略大小寫，再以原字元序）作為穩定次排序。
+ */
+object GridTimeAscBrowserItemComparator : Comparator<BrowserItem> {
+    override fun compare(first: BrowserItem, second: BrowserItem): Int {
+        val groupCompare = (if (first.type == MediaEntryType.FOLDER) 0 else 1)
+            .compareTo(if (second.type == MediaEntryType.FOLDER) 0 else 1)
+        if (groupCompare != 0) return groupCompare
+
+        val timeCompare = first.lastModifiedMillis.compareTo(second.lastModifiedMillis)
+        if (timeCompare != 0) return timeCompare
+
+        val lowerNameCompare = first.name.lowercase(Locale.ROOT)
+            .compareTo(second.name.lowercase(Locale.ROOT))
+        if (lowerNameCompare != 0) return lowerNameCompare
+
+        return first.name.compareTo(second.name)
+    }
+}
+
+/**
+ * 依指定的 [GridSortMode] 排序格狀模式項目清單，所有模式皆維持「資料夾優先於非圖片檔案」。
+ */
+fun sortGridItems(
+    items: List<BrowserItem>,
+    sortMode: GridSortMode
+): List<BrowserItem> {
+    return when (sortMode) {
+        GridSortMode.NAME -> items.sortedWith(GridBrowserItemComparator)
+        GridSortMode.TIME_DESC -> items.sortedWith(GridTimeDescBrowserItemComparator)
+        GridSortMode.TIME_ASC -> items.sortedWith(GridTimeAscBrowserItemComparator)
+    }
+}
+
+/**
  * 單欄垂直瀏覽模式 [BrowserItem] 排序規則：
  * 1. 資料夾（最上方）
  * 2. 非圖片檔案（中間）
@@ -217,24 +277,28 @@ class DirectoryScanner(
 
         val mappedItems = entryList.map { file ->
             onBeforeItem()
+            val lastModifiedMillis = file.lastModified()
             when (FileClassifier.classify(file)) {
                 MediaEntryType.FOLDER -> BrowserItem(
                     name = file.name,
                     path = file.absolutePath,
-                    type = MediaEntryType.FOLDER
+                    type = MediaEntryType.FOLDER,
+                    lastModifiedMillis = lastModifiedMillis
                 )
 
                 MediaEntryType.IMAGE -> BrowserItem(
                     name = file.name,
                     path = file.absolutePath,
-                    type = MediaEntryType.IMAGE
+                    type = MediaEntryType.IMAGE,
+                    lastModifiedMillis = lastModifiedMillis
                 )
 
                 MediaEntryType.OTHER_FILE -> BrowserItem(
                     name = file.name,
                     path = file.absolutePath,
                     type = MediaEntryType.OTHER_FILE,
-                    displayExtension = FileClassifier.extractDisplayExtension(file.name)
+                    displayExtension = FileClassifier.extractDisplayExtension(file.name),
+                    lastModifiedMillis = lastModifiedMillis
                 )
             }
         }

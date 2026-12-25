@@ -26,6 +26,20 @@ enum class DirectoryLayoutMode {
 }
 
 /**
+ * 格狀模式（3 欄）的項目排序方式。
+ */
+enum class GridSortMode {
+    /** 依檔名升冪排序（忽略大小寫）。 */
+    NAME,
+
+    /** 依異動時間逆排（最新優先，時間相同時以名稱升冪為穩定次排序）。 */
+    TIME_DESC,
+
+    /** 依異動時間順排（最舊優先，時間相同時以名稱升冪為穩定次排序）。 */
+    TIME_ASC
+}
+
+/**
  * 格狀模式下的資料夾封面呈現型態。
  */
 sealed interface FolderCover {
@@ -65,12 +79,14 @@ data class StorageRoot(
  * @property path 檔案或資料夾的絕對路徑。
  * @property type 項目類型（資料夾、圖片、其他檔案）。
  * @property displayExtension 非圖片檔案的顯示用副檔名（大寫，例如 "TXT"、"PDF" 或 "FILE"）。
+ * @property lastModifiedMillis 檔案或資料夾最後異動時間（Unix 毫秒時間戳，直接來自 `File.lastModified()`）。
  */
 data class BrowserItem(
     val name: String,
     val path: String,
     val type: MediaEntryType,
-    val displayExtension: String = ""
+    val displayExtension: String = "",
+    val lastModifiedMillis: Long = 0L
 )
 
 /**

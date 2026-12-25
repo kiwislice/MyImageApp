@@ -60,7 +60,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -109,6 +108,7 @@ import com.example.myimageapp.data.RenderedFolderCover
 import com.example.myimageapp.domain.BrowserItem
 import com.example.myimageapp.domain.DirectoryLayoutMode
 import com.example.myimageapp.domain.FastScrollCalculator
+import com.example.myimageapp.domain.GridSortMode
 import com.example.myimageapp.domain.MediaEntryType
 import com.example.myimageapp.ui.DirectoryScrollPosition
 import com.example.myimageapp.ui.ImageSortMode
@@ -120,7 +120,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 尚無快取長寬比時的暫時預設比例，讀取檔頭後即刻切換為實際長寬比。 */
@@ -146,6 +145,7 @@ fun DirectoryBrowserScreen(
     currentPath: String,
     layoutMode: DirectoryLayoutMode,
     items: List<BrowserItem>,
+    gridSortMode: GridSortMode,
     imageSortMode: ImageSortMode,
     sortTriggerId: Int,
     initialScrollPosition: DirectoryScrollPosition,
@@ -160,6 +160,9 @@ fun DirectoryBrowserScreen(
     onRefresh: () -> Unit,
     onFolderClick: (BrowserItem) -> Unit,
     onImageClick: (BrowserItem) -> Unit,
+    onSortGridTimeDesc: () -> Unit,
+    onSortGridTimeAsc: () -> Unit,
+    onRestoreGridNameSort: () -> Unit,
     onShuffleImages: () -> Unit,
     onRestoreNameSort: () -> Unit,
     onUpdateFastScrollThreshold: (Float) -> Unit,
@@ -216,11 +219,24 @@ fun DirectoryBrowserScreen(
             DirectoryActionBar(
                 visible = isActionBarExpanded,
                 layoutMode = layoutMode,
+                gridSortMode = gridSortMode,
                 imageSortMode = imageSortMode,
                 onNavigateUp = onNavigateUp,
                 onRefresh = {
                     isActionBarExpanded = false
                     onRefresh()
+                },
+                onSortGridTimeDesc = {
+                    isActionBarExpanded = false
+                    onSortGridTimeDesc()
+                },
+                onSortGridTimeAsc = {
+                    isActionBarExpanded = false
+                    onSortGridTimeAsc()
+                },
+                onRestoreGridNameSort = {
+                    isActionBarExpanded = false
+                    onRestoreGridNameSort()
                 },
                 onShuffleImages = {
                     isActionBarExpanded = false
@@ -328,6 +344,7 @@ fun DirectoryBrowserScreen(
                             GridDirectoryList(
                                 currentPath = currentPath,
                                 items = items,
+                                sortTriggerId = sortTriggerId,
                                 initialScrollPosition = initialScrollPosition,
                                 columnCount = columnCount,
                                 thumbnailSizePx = thumbnailSizePx,
@@ -365,6 +382,7 @@ fun DirectoryBrowserScreen(
 private fun GridDirectoryList(
     currentPath: String,
     items: List<BrowserItem>,
+    sortTriggerId: Int,
     initialScrollPosition: DirectoryScrollPosition,
     columnCount: Int,
     thumbnailSizePx: Int,
@@ -388,6 +406,15 @@ private fun GridDirectoryList(
         onPeakVelocityRecorded = onRecordScrollPeakVelocity
     )
     val latestOnScrollStarted by rememberUpdatedState(onScrollStarted)
+    var handledSortTriggerId by remember(currentPath) { mutableIntStateOf(sortTriggerId) }
+
+    // 僅在使用者於目前目錄點擊格狀排序按鈕時跳回頂部，避免覆寫返回上一層還原的捲動位置
+    LaunchedEffect(sortTriggerId) {
+        if (sortTriggerId != handledSortTriggerId) {
+            handledSortTriggerId = sortTriggerId
+            gridState.scrollToItem(0)
+        }
+    }
 
     // 使用者開始捲動列表時自動收合頂部展開的功能列
     LaunchedEffect(gridState) {
@@ -819,15 +846,20 @@ private fun PathBanner(
 /**
  * 點擊 [PathBanner] 後滑出的單行精簡功能列：
  * - 共用：返回上一層、重新整理、捲軸靈敏度設定。
- * - 僅單欄圖片模式顯示：隨機洗牌、名稱排序。
+ * - 格狀模式顯示：新→舊、舊→新、名稱排序。
+ * - 單欄圖片模式顯示：隨機洗牌、名稱排序。
  */
 @Composable
 private fun DirectoryActionBar(
     visible: Boolean,
     layoutMode: DirectoryLayoutMode,
+    gridSortMode: GridSortMode,
     imageSortMode: ImageSortMode,
     onNavigateUp: () -> Unit,
     onRefresh: () -> Unit,
+    onSortGridTimeDesc: () -> Unit,
+    onSortGridTimeAsc: () -> Unit,
+    onRestoreGridNameSort: () -> Unit,
     onShuffleImages: () -> Unit,
     onRestoreNameSort: () -> Unit,
     onOpenSensitivitySettings: () -> Unit
@@ -866,7 +898,33 @@ private fun DirectoryActionBar(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    if (layoutMode == DirectoryLayoutMode.SINGLE_COLUMN_STREAM) {
+                    if (layoutMode == DirectoryLayoutMode.GRID) {
+                        SortModeTextButton(
+                            label = "新→舊",
+                            selected = gridSortMode == GridSortMode.TIME_DESC,
+                            contentDescription = "依異動時間由新到舊排序",
+                            onClick = onSortGridTimeDesc
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        SortModeTextButton(
+                            label = "舊→新",
+                            selected = gridSortMode == GridSortMode.TIME_ASC,
+                            contentDescription = "依異動時間由舊到新排序",
+                            onClick = onSortGridTimeAsc
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        SortModeIconButton(
+                            selected = gridSortMode == GridSortMode.NAME,
+                            contentDescription = "名稱排序",
+                            onClick = onRestoreGridNameSort
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SortByAlpha,
+                                contentDescription = null
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                    } else if (layoutMode == DirectoryLayoutMode.SINGLE_COLUMN_STREAM) {
                         SortModeIconButton(
                             selected = imageSortMode == ImageSortMode.RANDOM,
                             contentDescription = "隨機洗牌",
@@ -905,6 +963,51 @@ private fun DirectoryActionBar(
 }
 
 @Composable
+private fun SortModeTextButton(
+    label: String,
+    selected: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .semantics {
+                this.selected = selected
+                this.contentDescription = contentDescription
+            }
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun SortModeIconButton(
     selected: Boolean,
     contentDescription: String,
@@ -937,7 +1040,7 @@ private fun SortModeIconButton(
 }
 
 /**
- * 捲軸靈敏度設定彈窗：顯示上次滑動速度參考值、門檻調整滑桿、一鍵快選與重設預設值。
+ * 捲軸靈敏度設定彈窗：顯示上次滑動速度參考值、門檻調整滑桿與重設預設值。
  */
 @Composable
 private fun FastScrollSensitivityDialog(
@@ -949,18 +1052,6 @@ private fun FastScrollSensitivityDialog(
 ) {
     val step = FastScrollCalculator.FLING_THRESHOLD_STEP_DP_PER_SEC
     val dragThreshold = FastScrollCalculator.calculateDragThresholdDpPerSec(flingThresholdDpPerSec)
-    val stepsCount = (
-        (FastScrollCalculator.MAX_FLING_THRESHOLD_DP_PER_SEC -
-            FastScrollCalculator.MIN_FLING_THRESHOLD_DP_PER_SEC) / step
-        ).roundToInt() - 1
-
-    val presets = remember {
-        listOf(
-            "靈敏" to 1000f,
-            "適中" to 2000f,
-            "嚴格" to 3000f
-        )
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -993,8 +1084,12 @@ private fun FastScrollSensitivityDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "甩動門檻：${formatDpPerSec(flingThresholdDpPerSec.roundToInt())} dp/s" +
-                                "・連續拖曳：${formatDpPerSec(dragThreshold.roundToInt())} dp/s",
+                            text = "甩動門檻：${formatDpPerSec(flingThresholdDpPerSec.roundToInt())} dp/s",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "連續拖曳：${formatDpPerSec(dragThreshold.roundToInt())} dp/s",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1019,6 +1114,7 @@ private fun FastScrollSensitivityDialog(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    // 上限擴展至 10,000 dp/s，將 steps 設為 0 避免過多刻度點重疊，改於 onValueChange 吸附至 100 倍數
                     Slider(
                         value = flingThresholdDpPerSec,
                         onValueChange = { rawValue ->
@@ -1027,7 +1123,7 @@ private fun FastScrollSensitivityDialog(
                         },
                         valueRange = FastScrollCalculator.MIN_FLING_THRESHOLD_DP_PER_SEC..
                             FastScrollCalculator.MAX_FLING_THRESHOLD_DP_PER_SEC,
-                        steps = stepsCount
+                        steps = 0
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1043,32 +1139,6 @@ private fun FastScrollSensitivityDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    presets.forEach { (label, value) ->
-                        val isPresetActive = abs(flingThresholdDpPerSec - value) < 1f
-                        if (isPresetActive) {
-                            Button(
-                                onClick = { onThresholdChange(value) },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(text = label, maxLines = 1)
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = { onThresholdChange(value) },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(text = label, maxLines = 1)
-                            }
-                        }
                     }
                 }
             }

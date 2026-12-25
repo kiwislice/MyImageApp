@@ -126,11 +126,13 @@ class FastScrollCalculatorTest {
     }
 
     @Test
-    fun `clampThresholdDpPerSec 應將數值夾限於 500 至 4000 並處理 NaN`() {
+    fun `clampThresholdDpPerSec 應將數值夾限於 500 至 10000 並處理 NaN`() {
         assertEquals(500f, FastScrollCalculator.clampThresholdDpPerSec(100f), 0.0001f)
         assertEquals(500f, FastScrollCalculator.clampThresholdDpPerSec(-200f), 0.0001f)
         assertEquals(1800f, FastScrollCalculator.clampThresholdDpPerSec(1800f), 0.0001f)
-        assertEquals(4000f, FastScrollCalculator.clampThresholdDpPerSec(9000f), 0.0001f)
+        assertEquals(8000f, FastScrollCalculator.clampThresholdDpPerSec(8000f), 0.0001f)
+        assertEquals(10000f, FastScrollCalculator.clampThresholdDpPerSec(10000f), 0.0001f)
+        assertEquals(10000f, FastScrollCalculator.clampThresholdDpPerSec(12000f), 0.0001f)
         assertEquals(
             FastScrollCalculator.DEFAULT_FLING_THRESHOLD_DP_PER_SEC,
             FastScrollCalculator.clampThresholdDpPerSec(Float.NaN),
@@ -148,11 +150,15 @@ class FastScrollCalculatorTest {
         assertTrue(FastScrollCalculator.shouldShowForFling(-2500f, 2000f))
         assertFalse(FastScrollCalculator.shouldShowForFling(Float.NaN, 2000f))
 
-        // 門檻超界應自動夾限後再判斷
+        // 高門檻 8000 dp/s 有效判斷
+        assertFalse(FastScrollCalculator.shouldShowForFling(7999f, 8000f))
+        assertTrue(FastScrollCalculator.shouldShowForFling(8000f, 8000f))
+
+        // 門檻超界應自動夾限於 500..10000 後再判斷
         assertFalse(FastScrollCalculator.shouldShowForFling(499f, 100f))
         assertTrue(FastScrollCalculator.shouldShowForFling(500f, 100f))
-        assertFalse(FastScrollCalculator.shouldShowForFling(3999f, 6000f))
-        assertTrue(FastScrollCalculator.shouldShowForFling(4000f, 6000f))
+        assertFalse(FastScrollCalculator.shouldShowForFling(9999f, 12000f))
+        assertTrue(FastScrollCalculator.shouldShowForFling(10000f, 12000f))
     }
 
     @Test
@@ -168,5 +174,11 @@ class FastScrollCalculatorTest {
         assertEquals(750f, FastScrollCalculator.calculateDragThresholdDpPerSec(1000f), 0.0001f)
         assertFalse(FastScrollCalculator.shouldShowForDrag(749f, 1000f))
         assertTrue(FastScrollCalculator.shouldShowForDrag(750f, 1000f))
+
+        // 上限 10000（及超界 12000）-> 拖曳門檻 7500
+        assertEquals(7500f, FastScrollCalculator.calculateDragThresholdDpPerSec(10000f), 0.0001f)
+        assertEquals(7500f, FastScrollCalculator.calculateDragThresholdDpPerSec(12000f), 0.0001f)
+        assertFalse(FastScrollCalculator.shouldShowForDrag(7499f, 10000f))
+        assertTrue(FastScrollCalculator.shouldShowForDrag(7500f, 10000f))
     }
 }

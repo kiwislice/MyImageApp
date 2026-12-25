@@ -11,7 +11,7 @@ object FastScrollCalculator {
     const val MIN_FLING_THRESHOLD_DP_PER_SEC = 500f
 
     /** 快速捲軸甩動速度門檻上限（dp/sec）。 */
-    const val MAX_FLING_THRESHOLD_DP_PER_SEC = 4000f
+    const val MAX_FLING_THRESHOLD_DP_PER_SEC = 10000f
 
     /** 快速捲軸預設甩動速度門檻（dp/sec）。 */
     const val DEFAULT_FLING_THRESHOLD_DP_PER_SEC = 2000f
@@ -23,7 +23,7 @@ object FastScrollCalculator {
     const val DRAG_THRESHOLD_RATIO = 0.75f
 
     /**
-     * 將甩動門檻夾限於合法範圍 [500f..4000f]，若為 NaN 則回傳預設值 `2000f`。
+     * 將甩動門檻夾限於合法範圍 [500f..10000f]，若為 NaN 則回傳預設值 `2000f`。
      */
     fun clampThresholdDpPerSec(value: Float): Float {
         if (value.isNaN()) return DEFAULT_FLING_THRESHOLD_DP_PER_SEC
