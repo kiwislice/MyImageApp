@@ -40,6 +40,18 @@ class FolderTagPreferences(context: Context) {
         }
     }
 
+    /**
+     * 單次交易批次移除多個已失效的資料夾標籤鍵值。
+     */
+    fun removeTags(folderPaths: Collection<String>) {
+        if (folderPaths.isEmpty()) return
+        prefs.edit {
+            for (path in folderPaths) {
+                remove(path)
+            }
+        }
+    }
+
     private companion object {
         const val PREFS_NAME = "my_image_app_folder_tags"
     }

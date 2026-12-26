@@ -15,6 +15,7 @@ import com.example.myimageapp.ui.screens.DirectoryBrowserScreen
 import com.example.myimageapp.ui.screens.ImageViewerScreen
 import com.example.myimageapp.ui.screens.PermissionRequiredScreen
 import com.example.myimageapp.ui.screens.StorageRootScreen
+import com.example.myimageapp.ui.screens.TaggedFoldersScreen
 
 /**
  * 應用程式頂層畫面協調器：
@@ -85,7 +86,20 @@ fun AlbumBrowserApp(
                 onUpdateFastScrollThreshold = viewModel::updateFastScrollThreshold,
                 onResetFastScrollThreshold = viewModel::resetFastScrollThreshold,
                 onRecordScrollPeakVelocity = viewModel::recordScrollPeakVelocity,
-                onSetFolderTag = viewModel::setFolderTag
+                onSetFolderTag = viewModel::setFolderTag,
+                onOpenTaggedFolders = viewModel::openTaggedFolders
+            )
+        }
+
+        if (uiState.isShowingTaggedFolders) {
+            TaggedFoldersScreen(
+                folderTags = uiState.folderTags,
+                isCleaningStaleTags = uiState.isCleaningStaleTags,
+                tagCleanupMessage = uiState.tagCleanupMessage,
+                onRemoveTag = { path -> viewModel.setFolderTag(path, null) },
+                onCleanupStaleTags = viewModel::cleanupStaleFolderTags,
+                onConsumeCleanupMessage = viewModel::consumeTagCleanupMessage,
+                onClose = viewModel::closeTaggedFolders
             )
         }
 

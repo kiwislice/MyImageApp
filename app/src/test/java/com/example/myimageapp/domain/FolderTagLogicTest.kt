@@ -6,7 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [FolderTagLogic] 純 JVM 單元測試，涵蓋標籤解析、路徑名稱擷取、分類篩選與穩定排序規則。
+ * [FolderTagLogic] 純 JVM 單元測試，涵蓋標籤解析、路徑名稱擷取、
+ * 完整路徑升冪排序、分類篩選與失效標籤防呆偵測規則。
  */
 class FolderTagLogicTest {
 
@@ -37,50 +38,50 @@ class FolderTagLogicTest {
     }
 
     @Test
-    fun `buildTaggedEntries 全部清單應依標籤優先序與名稱升冪穩定排序`() {
+    fun `buildTaggedEntries 應依完整路徑升冪忽略大小寫排序使同父目錄集中排列`() {
         val tagMap = mapOf(
-            "/storage/emulated/0/normal_b" to FolderTag.NORMAL,
-            "/storage/emulated/0/good_z" to FolderTag.GOOD,
-            "/storage/emulated/0/del_z" to FolderTag.DELETABLE,
-            "/storage/emulated/0/Normal_a" to FolderTag.NORMAL,
-            "/storage/emulated/0/exc_b" to FolderTag.EXCELLENT,
-            "/storage/emulated/0/Del_a" to FolderTag.DELETABLE,
-            "/storage/emulated/0/exc_a" to FolderTag.EXCELLENT,
-            "/storage/emulated/0/Good_a" to FolderTag.GOOD
+            "/storage/emulated/0/DirB/sub_1" to FolderTag.NORMAL,
+            "/storage/0000-0000/CardAlbum/z_item" to FolderTag.DELETABLE,
+            "/storage/emulated/0/DirA/sub_b" to FolderTag.GOOD,
+            "/storage/emulated/0/dira/Sub_a" to FolderTag.EXCELLENT,
+            "/storage/0000-0000/CardAlbum/A_item" to FolderTag.NORMAL
         )
 
         val entries = FolderTagLogic.buildTaggedEntries(tagMap)
 
         assertEquals(
             listOf(
-                TaggedFolderEntry("/storage/emulated/0/Del_a", "Del_a", FolderTag.DELETABLE),
-                TaggedFolderEntry("/storage/emulated/0/del_z", "del_z", FolderTag.DELETABLE),
-                TaggedFolderEntry("/storage/emulated/0/exc_a", "exc_a", FolderTag.EXCELLENT),
-                TaggedFolderEntry("/storage/emulated/0/exc_b", "exc_b", FolderTag.EXCELLENT),
-                TaggedFolderEntry("/storage/emulated/0/Good_a", "Good_a", FolderTag.GOOD),
-                TaggedFolderEntry("/storage/emulated/0/good_z", "good_z", FolderTag.GOOD),
-                TaggedFolderEntry("/storage/emulated/0/Normal_a", "Normal_a", FolderTag.NORMAL),
-                TaggedFolderEntry("/storage/emulated/0/normal_b", "normal_b", FolderTag.NORMAL)
+                TaggedFolderEntry("/storage/0000-0000/CardAlbum/A_item", "A_item", FolderTag.NORMAL),
+                TaggedFolderEntry("/storage/0000-0000/CardAlbum/z_item", "z_item", FolderTag.DELETABLE),
+                TaggedFolderEntry("/storage/emulated/0/dira/Sub_a", "Sub_a", FolderTag.EXCELLENT),
+                TaggedFolderEntry("/storage/emulated/0/DirA/sub_b", "sub_b", FolderTag.GOOD),
+                TaggedFolderEntry("/storage/emulated/0/DirB/sub_1", "sub_1", FolderTag.NORMAL)
             ),
             entries
         )
     }
 
     @Test
-    fun `buildTaggedEntries 篩選單一標籤時應僅回傳符合該分類的項目`() {
+    fun `buildTaggedEntries 篩選單一標籤時應僅回傳符合該分類且依完整路徑升冪排序`() {
         val tagMap = mapOf(
-            "/sdcard/a_del" to FolderTag.DELETABLE,
-            "/sdcard/b_good" to FolderTag.GOOD,
-            "/sdcard/c_normal" to FolderTag.NORMAL,
-            "/sdcard/d_exc" to FolderTag.EXCELLENT,
-            "/sdcard/a_good" to FolderTag.GOOD
+            "/sdcard/DirB/del_2" to FolderTag.DELETABLE,
+            "/sdcard/DirA/good_1" to FolderTag.GOOD,
+            "/sdcard/DirA/del_1" to FolderTag.DELETABLE,
+            "/sdcard/DirC/good_2" to FolderTag.GOOD,
+            "/sdcard/DirA/normal_1" to FolderTag.NORMAL
         )
 
         val deletableOnly = FolderTagLogic.buildTaggedEntries(tagMap, FolderTag.DELETABLE)
-        assertEquals(listOf("/sdcard/a_del"), deletableOnly.map { it.path })
+        assertEquals(
+            listOf("/sdcard/DirA/del_1", "/sdcard/DirB/del_2"),
+            deletableOnly.map { it.path }
+        )
 
         val goodOnly = FolderTagLogic.buildTaggedEntries(tagMap, FolderTag.GOOD)
-        assertEquals(listOf("a_good", "b_good"), goodOnly.map { it.folderName })
+        assertEquals(
+            listOf("/sdcard/DirA/good_1", "/sdcard/DirC/good_2"),
+            goodOnly.map { it.path }
+        )
     }
 
     @Test
@@ -88,5 +89,74 @@ class FolderTagLogicTest {
         assertTrue(FolderTagLogic.buildTaggedEntries(emptyMap()).isEmpty())
         val tagMap = mapOf("/sdcard/only_good" to FolderTag.GOOD)
         assertTrue(FolderTagLogic.buildTaggedEntries(tagMap, FolderTag.DELETABLE).isEmpty())
+    }
+
+    @Test
+    fun `findStaleTagPaths 應僅清理已掛載根目錄下不存在的資料夾`() {
+        val tagPaths = listOf(
+            "/storage/emulated/0/AlbumA",
+            "/storage/emulated/0/DeletedAlbum",
+            "/storage/0000-0000/CardOk",
+            "/storage/0000-0000/CardDeleted"
+        )
+        val existingSet = setOf(
+            "/storage/emulated/0/AlbumA",
+            "/storage/0000-0000/CardOk"
+        )
+
+        val result = FolderTagLogic.findStaleTagPaths(
+            tagPaths = tagPaths,
+            mountedRootPaths = listOf("/storage/emulated/0", "/storage/0000-0000")
+        ) { path -> path in existingSet }
+
+        assertEquals(
+            listOf("/storage/emulated/0/DeletedAlbum", "/storage/0000-0000/CardDeleted"),
+            result.stalePaths
+        )
+        assertEquals(0, result.skippedUnmountedCount)
+    }
+
+    @Test
+    fun `findStaleTagPaths 面對未掛載磁區應跳過不刪並累計 skippedUnmountedCount`() {
+        val tagPaths = listOf(
+            "/storage/emulated/0/DeletedInternal",
+            "/storage/9999-8888/RemovedCardAlbum1",
+            "/storage/9999-8888/RemovedCardAlbum2"
+        )
+        val checkedPaths = mutableListOf<String>()
+
+        val result = FolderTagLogic.findStaleTagPaths(
+            tagPaths = tagPaths,
+            mountedRootPaths = listOf("/storage/emulated/0")
+        ) { path ->
+            checkedPaths.add(path)
+            false
+        }
+
+        assertEquals(listOf("/storage/emulated/0/DeletedInternal"), result.stalePaths)
+        assertEquals(2, result.skippedUnmountedCount)
+        // 未掛載磁區不應呼叫 directoryExists
+        assertEquals(listOf("/storage/emulated/0/DeletedInternal"), checkedPaths)
+    }
+
+    @Test
+    fun `findStaleTagPaths 應防止相似前綴根目錄誤匹配並正規化尾端斜線`() {
+        val tagPaths = listOf(
+            "/storage/0000/ValidDeleted/",
+            "/storage/0000-0000/AlbumOnOtherCard",
+            "D:\\Photos\\Missing\\"
+        )
+
+        val result = FolderTagLogic.findStaleTagPaths(
+            tagPaths = tagPaths,
+            mountedRootPaths = listOf("/storage/0000/", "D:\\Photos\\")
+        ) { false }
+
+        // /storage/0000 不應誤判 /storage/0000-0000/AlbumOnOtherCard 為子路徑
+        assertEquals(
+            listOf("/storage/0000/ValidDeleted/", "D:\\Photos\\Missing\\"),
+            result.stalePaths
+        )
+        assertEquals(1, result.skippedUnmountedCount)
     }
 }

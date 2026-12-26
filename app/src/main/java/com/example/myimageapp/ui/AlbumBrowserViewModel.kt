@@ -15,18 +15,21 @@ import com.example.myimageapp.domain.DirectoryLayoutMode
 import com.example.myimageapp.domain.DirectoryScanResult
 import com.example.myimageapp.domain.DirectoryScanner
 import com.example.myimageapp.domain.FolderTag
+import com.example.myimageapp.domain.FolderTagLogic
 import com.example.myimageapp.domain.GridSortMode
 import com.example.myimageapp.domain.MediaEntryType
 import com.example.myimageapp.domain.SingleColumnBrowserItemComparator
 import com.example.myimageapp.domain.StorageRoot
 import com.example.myimageapp.domain.shuffleImagesPreservingGroups
 import com.example.myimageapp.domain.sortGridItems
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
@@ -58,6 +61,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
     private var scanJob: Job? = null
     private var prefetchRatioJob: Job? = null
     private var loadRootsJob: Job? = null
+    private var cleanupTagsJob: Job? = null
 
     /**
      * 當 App 回到前景或使用者重新檢查權限時呼叫，更新權限狀態並視情況載入或重設資料。
@@ -68,6 +72,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
             scanJob?.cancel()
             prefetchRatioJob?.cancel()
             loadRootsJob?.cancel()
+            cleanupTagsJob?.cancel()
             scrollPositions.clear()
             _uiState.value = AlbumBrowserUiState(
                 hasStoragePermission = false,
@@ -161,6 +166,7 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
     /**
      * 返回上一層邏輯：
      * - 全螢幕檢視中 -> 關閉檢視回到列表。
+     * - 已標記資料夾全螢幕頁開啟中 -> 關閉已標記資料夾頁回到列表。
      * - 子資料夾中 -> 返回上一層父目錄並還原該父目錄先前保存的捲動位置。
      * - 儲存空間根目錄 -> 回到首頁儲存空間列表並清空所有捲動紀錄。
      */
@@ -168,6 +174,10 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
         val state = _uiState.value
         if (state.viewingImage != null) {
             closeImageViewer()
+            return
+        }
+        if (state.isShowingTaggedFolders) {
+            closeTaggedFolders()
             return
         }
 
@@ -293,6 +303,110 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /**
+     * 開啟全螢幕「已標記資料夾清單」覆蓋頁。
+     */
+    fun openTaggedFolders() {
+        _uiState.update { it.copy(isShowingTaggedFolders = true) }
+    }
+
+    /**
+     * 關閉全螢幕「已標記資料夾清單」覆蓋頁並保留底層列表捲動位置。
+     */
+    fun closeTaggedFolders() {
+        _uiState.update {
+            it.copy(
+                isShowingTaggedFolders = false,
+                tagCleanupMessage = null
+            )
+        }
+    }
+
+    /**
+     * 消耗單次顯示的失效標籤清理回饋訊息。
+     */
+    fun consumeTagCleanupMessage() {
+        _uiState.update { it.copy(tagCleanupMessage = null) }
+    }
+
+    /**
+     * 手動清理不存在的資料夾標籤（僅由使用者點擊按鈕觸發，絕不在啟動或重新整理時自動執行）。
+     * - 僅針對目前已掛載且可讀取的儲存根目錄底下路徑檢查是否存在，未掛載磁區一律跳過不刪。
+     */
+    fun cleanupStaleFolderTags() {
+        val currentState = _uiState.value
+        if (currentState.isCleaningStaleTags || currentState.folderTags.isEmpty()) return
+
+        val snapshotTags = currentState.folderTags
+        _uiState.update { it.copy(isCleaningStaleTags = true) }
+
+        cleanupTagsJob?.cancel()
+        cleanupTagsJob = viewModelScope.launch {
+            try {
+                val (checkResult, removedCount) = withContext(Dispatchers.IO) {
+                    val mountedRootPaths = storageRootProvider.getStorageRoots()
+                        .asSequence()
+                        .map { File(it.path) }
+                        .filter { rootDir ->
+                            try {
+                                rootDir.exists() && rootDir.isDirectory && rootDir.listFiles() != null
+                            } catch (_: SecurityException) {
+                                false
+                            }
+                        }
+                        .map { it.absolutePath }
+                        .toList()
+
+                    val result = FolderTagLogic.findStaleTagPaths(
+                        tagPaths = snapshotTags.keys,
+                        mountedRootPaths = mountedRootPaths,
+                        directoryExists = { path ->
+                            val dir = File(path)
+                            dir.exists() && dir.isDirectory
+                        }
+                    )
+
+                    if (result.stalePaths.isNotEmpty()) {
+                        folderTagPreferences.removeTags(result.stalePaths)
+                    }
+                    result to result.stalePaths.size
+                }
+
+                val staleSet = checkResult.stalePaths.toSet()
+                val skippedSuffix = if (checkResult.skippedUnmountedCount > 0) {
+                    "（略過 ${checkResult.skippedUnmountedCount} 筆未掛載磁區）"
+                } else {
+                    ""
+                }
+                val message = if (removedCount > 0) {
+                    "已清理 $removedCount 筆不存在的資料夾標籤$skippedSuffix"
+                } else {
+                    "所有已標記資料夾皆存在，無需清理$skippedSuffix"
+                }
+
+                _uiState.update { state ->
+                    val updatedTags = if (staleSet.isEmpty()) {
+                        state.folderTags
+                    } else {
+                        state.folderTags.filterKeys { it !in staleSet }
+                    }
+                    state.copy(
+                        folderTags = updatedTags,
+                        isCleaningStaleTags = false,
+                        tagCleanupMessage = message
+                    )
+                }
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isCleaningStaleTags = false,
+                        tagCleanupMessage = "清理失敗，請稍後再試"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * 單欄模式下於記憶體內隨機洗牌圖片（不重新掃描磁碟）：
      * - 資料夾與非圖片檔案固定維持在最上方且保持名稱升冪排序。
      * - 即使目前已在隨機模式，再次點擊仍會立即重新洗牌並遞增 [AlbumBrowserUiState.sortTriggerId] 回到頂部。
@@ -371,6 +485,8 @@ class AlbumBrowserViewModel(application: Application) : AndroidViewModel(applica
                 items = emptyList(),
                 imageSortMode = ImageSortMode.NAME,
                 initialScrollPosition = DirectoryScrollPosition(),
+                isShowingTaggedFolders = false,
+                tagCleanupMessage = null,
                 errorMessage = null,
                 viewingImage = null
             )

@@ -45,10 +45,13 @@ data class AlbumBrowserUiState(
     val fastScrollFlingThresholdDpPerSec: Float = FastScrollCalculator.DEFAULT_FLING_THRESHOLD_DP_PER_SEC,
     val lastScrollVelocityDpPerSec: Int? = null,
     val folderTags: Map<String, FolderTag> = emptyMap(),
+    val isShowingTaggedFolders: Boolean = false,
+    val isCleaningStaleTags: Boolean = false,
+    val tagCleanupMessage: String? = null,
     val errorMessage: String? = null,
     val viewingImage: BrowserItem? = null
 ) {
-    /** 判斷目前是否可攔截系統返回鍵（全螢幕檢視或已進入任一儲存空間時為 true）。 */
+    /** 判斷目前是否可攔截系統返回鍵（全螢幕檢視、已標記資料夾頁或已進入任一儲存空間時為 true）。 */
     val canNavigateBack: Boolean
-        get() = viewingImage != null || activeRoot != null
+        get() = viewingImage != null || isShowingTaggedFolders || activeRoot != null
 }
