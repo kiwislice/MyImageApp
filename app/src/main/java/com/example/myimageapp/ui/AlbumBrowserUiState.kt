@@ -3,6 +3,7 @@ package com.example.myimageapp.ui
 import com.example.myimageapp.domain.BrowserItem
 import com.example.myimageapp.domain.DirectoryLayoutMode
 import com.example.myimageapp.domain.FastScrollCalculator
+import com.example.myimageapp.domain.FolderTag
 import com.example.myimageapp.domain.GridSortMode
 import com.example.myimageapp.domain.StorageRoot
 
@@ -43,6 +44,7 @@ data class AlbumBrowserUiState(
     val initialScrollPosition: DirectoryScrollPosition = DirectoryScrollPosition(),
     val fastScrollFlingThresholdDpPerSec: Float = FastScrollCalculator.DEFAULT_FLING_THRESHOLD_DP_PER_SEC,
     val lastScrollVelocityDpPerSec: Int? = null,
+    val folderTags: Map<String, FolderTag> = emptyMap(),
     val errorMessage: String? = null,
     val viewingImage: BrowserItem? = null
 ) {

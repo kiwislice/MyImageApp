@@ -102,6 +102,15 @@ fun sortGridItems(
 }
 
 /**
+ * 安全解析儲存的格狀排序模式字串（忽略前後空白與大小寫），找不到或空值時回退為 [GridSortMode.NAME]。
+ */
+fun parseGridSortModeOrDefault(raw: String?): GridSortMode {
+    if (raw.isNullOrBlank()) return GridSortMode.NAME
+    val normalized = raw.trim().uppercase(Locale.ROOT)
+    return GridSortMode.entries.firstOrNull { it.name == normalized } ?: GridSortMode.NAME
+}
+
+/**
  * 單欄垂直瀏覽模式 [BrowserItem] 排序規則：
  * 1. 資料夾（最上方）
  * 2. 非圖片檔案（中間）

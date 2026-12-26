@@ -40,6 +40,23 @@ enum class GridSortMode {
 }
 
 /**
+ * 資料夾 4 狀態互斥標籤（未標記以 `null` 表示）。
+ */
+enum class FolderTag {
+    /** 可刪除 */
+    DELETABLE,
+
+    /** 普通 */
+    NORMAL,
+
+    /** 好 */
+    GOOD,
+
+    /** 優良 */
+    EXCELLENT
+}
+
+/**
  * 格狀模式下的資料夾封面呈現型態。
  */
 sealed interface FolderCover {

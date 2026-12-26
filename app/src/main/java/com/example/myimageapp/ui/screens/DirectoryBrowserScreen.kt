@@ -7,8 +7,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -40,8 +43,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -108,8 +115,11 @@ import com.example.myimageapp.data.RenderedFolderCover
 import com.example.myimageapp.domain.BrowserItem
 import com.example.myimageapp.domain.DirectoryLayoutMode
 import com.example.myimageapp.domain.FastScrollCalculator
+import com.example.myimageapp.domain.FolderTag
+import com.example.myimageapp.domain.FolderTagLogic
 import com.example.myimageapp.domain.GridSortMode
 import com.example.myimageapp.domain.MediaEntryType
+import com.example.myimageapp.domain.TaggedFolderEntry
 import com.example.myimageapp.ui.DirectoryScrollPosition
 import com.example.myimageapp.ui.ImageSortMode
 import com.example.myimageapp.ui.components.OverlayFastScroller
@@ -151,6 +161,7 @@ fun DirectoryBrowserScreen(
     initialScrollPosition: DirectoryScrollPosition,
     fastScrollFlingThresholdDpPerSec: Float,
     lastScrollVelocityDpPerSec: Int?,
+    folderTags: Map<String, FolderTag>,
     isLoading: Boolean,
     errorMessage: String?,
     aspectRatioCache: ImageAspectRatioCache,
@@ -168,6 +179,7 @@ fun DirectoryBrowserScreen(
     onUpdateFastScrollThreshold: (Float) -> Unit,
     onResetFastScrollThreshold: () -> Unit,
     onRecordScrollPeakVelocity: (Int) -> Unit,
+    onSetFolderTag: (folderPath: String, tag: FolderTag?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -178,6 +190,8 @@ fun DirectoryBrowserScreen(
 
     var isActionBarExpanded by remember { mutableStateOf(false) }
     var showSensitivityDialog by remember { mutableStateOf(false) }
+    var showTaggedFoldersDialog by remember { mutableStateOf(false) }
+    var tagPickerTargetFolder by remember { mutableStateOf<BrowserItem?>(null) }
 
     // 切換目錄時自動收合功能列
     LaunchedEffect(currentPath) {
@@ -245,6 +259,10 @@ fun DirectoryBrowserScreen(
                 onRestoreNameSort = {
                     isActionBarExpanded = false
                     onRestoreNameSort()
+                },
+                onOpenTaggedFolders = {
+                    isActionBarExpanded = false
+                    showTaggedFoldersDialog = true
                 },
                 onOpenSensitivitySettings = {
                     isActionBarExpanded = false
@@ -339,6 +357,13 @@ fun DirectoryBrowserScreen(
 
                     else -> {
                         val thumbnailSizePx = (screenWidthPx / columnCount).coerceAtLeast(1)
+                        val onFolderLongClick = remember {
+                            { item: BrowserItem ->
+                                if (item.type == MediaEntryType.FOLDER) {
+                                    tagPickerTargetFolder = item
+                                }
+                            }
+                        }
                         // 僅在清單載入完成後，以 key(currentPath, layoutMode) 建置 LazyGridState 並帶入保存的捲動位置
                         key(currentPath, layoutMode) {
                             GridDirectoryList(
@@ -349,11 +374,13 @@ fun DirectoryBrowserScreen(
                                 columnCount = columnCount,
                                 thumbnailSizePx = thumbnailSizePx,
                                 folderCoverCache = folderCoverCache,
+                                folderTags = folderTags,
                                 fastScrollFlingThresholdDpPerSec = fastScrollFlingThresholdDpPerSec,
                                 onSaveScrollPosition = onSaveScrollPosition,
                                 onScrollStarted = onScrollStarted,
                                 onRecordScrollPeakVelocity = onRecordScrollPeakVelocity,
                                 onFolderClick = onFolderClick,
+                                onFolderLongClick = onFolderLongClick,
                                 onImageClick = onImageClick,
                                 onOtherFileClick = onOtherFileClick
                             )
@@ -373,6 +400,26 @@ fun DirectoryBrowserScreen(
             onDismiss = { showSensitivityDialog = false }
         )
     }
+
+    tagPickerTargetFolder?.let { targetFolder ->
+        FolderTagPickerDialog(
+            folderName = targetFolder.name,
+            currentTag = folderTags[targetFolder.path],
+            onSelectTag = { selectedTag ->
+                onSetFolderTag(targetFolder.path, selectedTag)
+                tagPickerTargetFolder = null
+            },
+            onDismiss = { tagPickerTargetFolder = null }
+        )
+    }
+
+    if (showTaggedFoldersDialog) {
+        TaggedFoldersDialog(
+            folderTags = folderTags,
+            onRemoveTag = { path -> onSetFolderTag(path, null) },
+            onDismiss = { showTaggedFoldersDialog = false }
+        )
+    }
 }
 
 /**
@@ -387,11 +434,13 @@ private fun GridDirectoryList(
     columnCount: Int,
     thumbnailSizePx: Int,
     folderCoverCache: FolderCoverCache,
+    folderTags: Map<String, FolderTag>,
     fastScrollFlingThresholdDpPerSec: Float,
     onSaveScrollPosition: (directoryPath: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit,
     onScrollStarted: () -> Unit,
     onRecordScrollPeakVelocity: (Int) -> Unit,
     onFolderClick: (BrowserItem) -> Unit,
+    onFolderLongClick: (BrowserItem) -> Unit,
     onImageClick: (BrowserItem) -> Unit,
     onOtherFileClick: (BrowserItem) -> Unit
 ) {
@@ -486,7 +535,9 @@ private fun GridDirectoryList(
                     item = item,
                     thumbnailSizePx = thumbnailSizePx,
                     folderCoverCache = folderCoverCache,
-                    onItemClick = handleItemClick
+                    folderTag = if (item.type == MediaEntryType.FOLDER) folderTags[item.path] else null,
+                    onItemClick = handleItemClick,
+                    onItemLongClick = onFolderLongClick
                 )
             }
         }
@@ -845,7 +896,7 @@ private fun PathBanner(
 
 /**
  * 點擊 [PathBanner] 後滑出的單行精簡功能列：
- * - 共用：返回上一層、重新整理、捲軸靈敏度設定。
+ * - 共用：返回上一層、重新整理、檢視已標記資料夾、捲軸靈敏度設定。
  * - 格狀模式顯示：新→舊、舊→新、名稱排序。
  * - 單欄圖片模式顯示：隨機洗牌、名稱排序。
  */
@@ -862,6 +913,7 @@ private fun DirectoryActionBar(
     onRestoreGridNameSort: () -> Unit,
     onShuffleImages: () -> Unit,
     onRestoreNameSort: () -> Unit,
+    onOpenTaggedFolders: () -> Unit,
     onOpenSensitivitySettings: () -> Unit
 ) {
     AnimatedVisibility(
@@ -880,16 +932,22 @@ private fun DirectoryActionBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onNavigateUp) {
+                    IconButton(
+                        onClick = onNavigateUp,
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "返回上一層"
                         )
                     }
-                    IconButton(onClick = onRefresh) {
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "重新整理資料夾"
@@ -905,14 +963,14 @@ private fun DirectoryActionBar(
                             contentDescription = "依異動時間由新到舊排序",
                             onClick = onSortGridTimeDesc
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                         SortModeTextButton(
                             label = "舊→新",
                             selected = gridSortMode == GridSortMode.TIME_ASC,
                             contentDescription = "依異動時間由舊到新排序",
                             onClick = onSortGridTimeAsc
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                         SortModeIconButton(
                             selected = gridSortMode == GridSortMode.NAME,
                             contentDescription = "名稱排序",
@@ -923,7 +981,7 @@ private fun DirectoryActionBar(
                                 contentDescription = null
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                     } else if (layoutMode == DirectoryLayoutMode.SINGLE_COLUMN_STREAM) {
                         SortModeIconButton(
                             selected = imageSortMode == ImageSortMode.RANDOM,
@@ -935,7 +993,7 @@ private fun DirectoryActionBar(
                                 contentDescription = null
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                         SortModeIconButton(
                             selected = imageSortMode == ImageSortMode.NAME,
                             contentDescription = "名稱排序",
@@ -946,10 +1004,23 @@ private fun DirectoryActionBar(
                                 contentDescription = null
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                     }
 
-                    IconButton(onClick = onOpenSensitivitySettings) {
+                    IconButton(
+                        onClick = onOpenTaggedFolders,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bookmarks,
+                            contentDescription = "檢視已標記資料夾"
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                    IconButton(
+                        onClick = onOpenSensitivitySettings,
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = "捲軸靈敏度設定"
@@ -994,7 +1065,7 @@ private fun SortModeTextButton(
             .clickable(onClick = onClick)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1021,19 +1092,23 @@ private fun SortModeIconButton(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
             ),
-            modifier = Modifier.semantics {
-                this.selected = true
-                this.contentDescription = contentDescription
-            },
+            modifier = Modifier
+                .size(40.dp)
+                .semantics {
+                    this.selected = true
+                    this.contentDescription = contentDescription
+                },
             content = icon
         )
     } else {
         IconButton(
             onClick = onClick,
-            modifier = Modifier.semantics {
-                this.selected = false
-                this.contentDescription = contentDescription
-            },
+            modifier = Modifier
+                .size(40.dp)
+                .semantics {
+                    this.selected = false
+                    this.contentDescription = contentDescription
+                },
             content = icon
         )
     }
@@ -1160,29 +1235,387 @@ private fun formatDpPerSec(value: Int): String {
     return String.format(Locale.US, "%,d", value)
 }
 
+/**
+ * 樣式 A 高對比資料夾右上角角標（亦重用於標記選單與已標記清單列）。
+ */
+@Composable
+private fun FolderTagBadge(
+    tag: FolderTag,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = when (tag) {
+        FolderTag.DELETABLE -> Color(0xFFD32F2F)
+        FolderTag.NORMAL -> Color(0xFF546E7A)
+        FolderTag.GOOD -> Color(0xFF00897B)
+        FolderTag.EXCELLENT -> Color(0xFFF57C00)
+    }
+    val accessibilityLabel = when (tag) {
+        FolderTag.DELETABLE -> "標籤：可刪除"
+        FolderTag.NORMAL -> "標籤：普通"
+        FolderTag.GOOD -> "標籤：好"
+        FolderTag.EXCELLENT -> "標籤：優良"
+    }
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .size(24.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = accessibilityLabel
+            }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            when (tag) {
+                FolderTag.DELETABLE -> Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+
+                FolderTag.NORMAL -> Text(
+                    text = "普",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+
+                FolderTag.GOOD -> Text(
+                    text = "好",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+
+                FolderTag.EXCELLENT -> Text(
+                    text = "優",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 長按資料夾時彈出的 4 狀態互斥標記選單：點擊任一狀態或「移除標籤」立即套用並自動關閉。
+ */
+@Composable
+private fun FolderTagPickerDialog(
+    folderName: String,
+    currentTag: FolderTag?,
+    onSelectTag: (FolderTag?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = remember {
+        listOf(
+            FolderTag.DELETABLE to "可刪除",
+            FolderTag.NORMAL to "普通（普）",
+            FolderTag.GOOD to "好",
+            FolderTag.EXCELLENT to "優良（優）"
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = folderName,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                options.forEach { (tag, label) ->
+                    val isSelected = currentTag == tag
+                    val containerColor = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                    val contentColor = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+
+                    Surface(
+                        color = containerColor,
+                        contentColor = contentColor,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .semantics { selected = isSelected }
+                            .clickable { onSelectTag(tag) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FolderTagBadge(tag = tag)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+                TextButton(
+                    onClick = { onSelectTag(null) },
+                    enabled = currentTag != null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(text = "移除標籤")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "取消")
+            }
+        }
+    )
+}
+
+/**
+ * 已標記資料夾清單彈窗（支援分類篩選與單筆移除，不提供複製功能）。
+ */
+@Composable
+private fun TaggedFoldersDialog(
+    folderTags: Map<String, FolderTag>,
+    onRemoveTag: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedFilter by remember { mutableStateOf<FolderTag?>(null) }
+    val filteredEntries = remember(folderTags, selectedFilter) {
+        FolderTagLogic.buildTaggedEntries(folderTags, selectedFilter)
+    }
+
+    val filterOptions = remember {
+        listOf<Pair<FolderTag?, String>>(
+            null to "全部",
+            FolderTag.DELETABLE to "可刪除",
+            FolderTag.NORMAL to "普通",
+            FolderTag.GOOD to "好",
+            FolderTag.EXCELLENT to "優良"
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(text = "已標記資料夾（${folderTags.size}）")
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    filterOptions.forEach { (filterTag, label) ->
+                        val isSelected = selectedFilter == filterTag
+                        Surface(
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .semantics { selected = isSelected }
+                                .clickable { selectedFilter = filterTag }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (filteredEntries.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (folderTags.isEmpty()) {
+                                "目前沒有已標記的資料夾"
+                            } else {
+                                "此分類目前沒有已標記的資料夾"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = filteredEntries,
+                            key = { it.path }
+                        ) { entry ->
+                            TaggedFolderEntryRow(
+                                entry = entry,
+                                onRemoveClick = { onRemoveTag(entry.path) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "關閉")
+            }
+        }
+    )
+}
+
+@Composable
+private fun TaggedFolderEntryRow(
+    entry: TaggedFolderEntry,
+    onRemoveClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FolderTagBadge(tag = entry.tag)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = entry.folderName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = entry.path,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onRemoveClick,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "移除 ${entry.folderName} 的標籤",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun BrowserGridItemCard(
     item: BrowserItem,
     thumbnailSizePx: Int,
     folderCoverCache: FolderCoverCache,
-    onItemClick: (BrowserItem) -> Unit
+    folderTag: FolderTag?,
+    onItemClick: (BrowserItem) -> Unit,
+    onItemLongClick: (BrowserItem) -> Unit
 ) {
     val onClick = remember(item, onItemClick) {
         { onItemClick(item) }
+    }
+    val onLongClick = remember(item, onItemLongClick) {
+        { onItemLongClick(item) }
+    }
+
+    val clickModifier = if (item.type == MediaEntryType.FOLDER) {
+        Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = "標記資料夾"
+        )
+    } else {
+        Modifier.clickable(onClick = onClick)
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .then(clickModifier)
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         when (item.type) {
             MediaEntryType.FOLDER -> FolderThumbnail(
                 folderPath = item.path,
-                folderCoverCache = folderCoverCache
+                folderCoverCache = folderCoverCache,
+                folderTag = folderTag
             )
 
             MediaEntryType.IMAGE -> ImageThumbnail(
@@ -1219,7 +1652,8 @@ private fun BrowserGridItemCard(
 @Composable
 private fun FolderThumbnail(
     folderPath: String,
-    folderCoverCache: FolderCoverCache
+    folderCoverCache: FolderCoverCache,
+    folderTag: FolderTag?
 ) {
     val context = LocalContext.current
     val initialCover = remember(folderPath, folderCoverCache) {
@@ -1307,6 +1741,16 @@ private fun FolderThumbnail(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(48.dp)
+            )
+        }
+
+        // 右上角高對比樣式 A 角標：位於外層 Box 最上層，不與右下角小型資料夾標記重疊
+        if (folderTag != null) {
+            FolderTagBadge(
+                tag = folderTag,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
             )
         }
     }

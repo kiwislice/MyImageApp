@@ -564,4 +564,15 @@ class DirectoryScannerTest {
             sortGridItems(result.items, GridSortMode.TIME_DESC).map { it.name }
         )
     }
+
+    @Test
+    fun `parseGridSortModeOrDefault 應正確解析大小寫與空白並對無效值回退至 NAME`() {
+        assertEquals(GridSortMode.NAME, parseGridSortModeOrDefault("NAME"))
+        assertEquals(GridSortMode.TIME_DESC, parseGridSortModeOrDefault("  time_desc "))
+        assertEquals(GridSortMode.TIME_ASC, parseGridSortModeOrDefault("Time_Asc"))
+        assertEquals(GridSortMode.NAME, parseGridSortModeOrDefault(null))
+        assertEquals(GridSortMode.NAME, parseGridSortModeOrDefault(""))
+        assertEquals(GridSortMode.NAME, parseGridSortModeOrDefault("   "))
+        assertEquals(GridSortMode.NAME, parseGridSortModeOrDefault("INVALID_MODE"))
+    }
 }

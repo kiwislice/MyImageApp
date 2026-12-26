@@ -67,6 +67,7 @@ fun AlbumBrowserApp(
                 initialScrollPosition = uiState.initialScrollPosition,
                 fastScrollFlingThresholdDpPerSec = uiState.fastScrollFlingThresholdDpPerSec,
                 lastScrollVelocityDpPerSec = uiState.lastScrollVelocityDpPerSec,
+                folderTags = uiState.folderTags,
                 isLoading = uiState.isLoadingDirectory,
                 errorMessage = uiState.errorMessage,
                 aspectRatioCache = viewModel.imageAspectRatioCache,
@@ -83,7 +84,8 @@ fun AlbumBrowserApp(
                 onRestoreNameSort = viewModel::restoreNameSort,
                 onUpdateFastScrollThreshold = viewModel::updateFastScrollThreshold,
                 onResetFastScrollThreshold = viewModel::resetFastScrollThreshold,
-                onRecordScrollPeakVelocity = viewModel::recordScrollPeakVelocity
+                onRecordScrollPeakVelocity = viewModel::recordScrollPeakVelocity,
+                onSetFolderTag = viewModel::setFolderTag
             )
         }
 
